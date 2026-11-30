@@ -66,13 +66,45 @@ POSTGRES_PASSWORD=choose-one docker compose up --build
 
 ## Results
 
-<!-- Run `inspector evaluate --data-root data/mvtec --all` and paste results/results.md here.
-     Then `inspector simulate-feedback --data-root data/mvtec --all` and paste results/feedback.md. -->
+Full run on all 15 MVTec AD categories (Kaggle, GPU T4 ×2, WideResNet-50, 10% coreset; 17 minutes including training, evaluation and the feedback simulation):
 
-_Results will be added after running the full evaluation._ No local GPU? [`notebooks/run_mvtec_benchmark.ipynb`](notebooks/run_mvtec_benchmark.ipynb) runs the full benchmark on a free Kaggle or Colab GPU.
+| Category | Image AUROC | Pixel AUROC | Precision | Recall | F1 | Sent to review | Error (no review) | Error (automatic) |
+|---|---|---|---|---|---|---|---|---|
+| bottle | 1.000 | 0.984 | 1.000 | 1.000 | 1.000 | 0.0% | 0.0% | 0.0% |
+| cable | 0.994 | 0.982 | 0.988 | 0.859 | 0.919 | 12.7% | 9.3% | 3.8% |
+| capsule | 0.982 | 0.987 | 1.000 | 0.661 | 0.796 | 30.3% | 28.0% | 14.1% |
+| carpet | 0.988 | 0.987 | 0.906 | 0.978 | 0.941 | 2.6% | 9.4% | 7.9% |
+| grid | 0.984 | 0.975 | 0.982 | 0.965 | 0.973 | 3.8% | 3.8% | 2.7% |
+| hazelnut | 1.000 | 0.985 | 1.000 | 1.000 | 1.000 | 2.7% | 0.0% | 0.0% |
+| leather | 1.000 | 0.990 | 0.968 | 1.000 | 0.984 | 3.2% | 2.4% | 0.8% |
+| metal_nut | 0.998 | 0.984 | 0.989 | 0.978 | 0.984 | 6.1% | 2.6% | 0.0% |
+| pill | 0.957 | 0.978 | 1.000 | 0.518 | 0.682 | 31.1% | 40.7% | 33.9% |
+| screw | 0.970 | 0.990 | 0.988 | 0.672 | 0.800 | 28.1% | 25.0% | 15.7% |
+| tile | 0.990 | 0.952 | 0.988 | 0.976 | 0.982 | 3.4% | 2.6% | 1.8% |
+| toothbrush | 1.000 | 0.986 | 1.000 | 0.900 | 0.947 | 9.5% | 7.1% | 2.6% |
+| transistor | 1.000 | 0.972 | 0.930 | 1.000 | 0.964 | 9.0% | 3.0% | 0.0% |
+| wood | 0.989 | 0.937 | 0.894 | 0.983 | 0.937 | 6.3% | 10.1% | 6.8% |
+| zipper | 0.992 | 0.980 | 0.992 | 0.983 | 0.987 | 2.6% | 2.0% | 2.0% |
+| **mean** | **0.990** | **0.978** | 0.975 | 0.898 | 0.926 | 10.1% | 9.7% | 6.1% |
+
+**Reading it.** Ranking quality (AUROC) is close to the PatchCore paper's reported averages (0.991 image, 0.981 pixel). Recall is the weak spot on pill, capsule and screw: their defects are small and subtle, and the threshold (set from good images only, without test labels) is conservative there. Those are also the categories where the review band does the most: it sends about 30% of their parts to an inspector and roughly halves the error on the rest.
+
+**Learning from inspector reviews** (test-then-train simulation, mean of 5 random stream orders; the model updates after every 10 reviews):
+
+| Category | Updates | Sent to review (fixed → learning) | Automatic error (fixed → learning) | Error in last quarter of the stream |
+|---|---|---|---|---|
+| pill | 3.4 | 31.1% → 23.7% | 33.9% → 14.2% | 39.1% → 9.9% |
+| screw | 3.2 | 28.1% → 22.2% | 15.7% → 7.3% | 14.7% → 2.9% |
+| capsule | 2.4 | 30.3% → 21.5% | 14.1% → 7.3% | 11.4% → 3.5% |
+| cable | 1.4 | 12.7% → 12.4% | 3.8% → 3.0% | 5.1% → 2.4% |
+| other 11 categories | 0 | unchanged | unchanged | unchanged |
+
+Where the fixed model struggles, learning from reviews cut its automatic error by roughly half **while sending fewer parts to review**, and the gain grows over the stream. In the other 11 categories too few parts were uncertain to reach 10 reviews, so the model correctly left its settings alone. Caveats: test sets are small (pill has 167 images), and the true labels stand in for an inspector, so a real inspector's mistakes would reduce the gain.
 
 - **Image AUROC**: how well scores separate good from defective images, regardless of threshold.
 - **Pixel AUROC**: how well the heatmap matches the ground-truth defect masks, computed over all test pixels together.
+To reproduce without a local GPU, run [`notebooks/run_mvtec_benchmark.ipynb`](notebooks/run_mvtec_benchmark.ipynb) on Kaggle or Colab.
+
 - **Precision / recall / F1**: at the threshold chosen from held-out good images. The best possible F1 is also saved in `results.json`, for reference only, because choosing it uses test labels.
 - **Sent to review / error with and without review**: the share of test images marked *Unsure*, and the error rate on the remaining, automatically decided images compared with deciding everything automatically. `results.json` also has the full risk–coverage trade-off for review bands from 0 to 3 standard deviations wide.
 
