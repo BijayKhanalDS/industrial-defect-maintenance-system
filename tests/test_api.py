@@ -50,7 +50,7 @@ def test_inspection_is_stored_with_severity_and_advice(client, make_image):
     res = _upload(client, make_image(True))
     assert res.status_code == 201
     body = res.json()
-    assert body["verdict"] == "DEFECT"
+    assert body["verdict"] in {"DEFECT", "UNSURE"}
     assert body["severity"] in {"low", "medium", "high"}
     assert body["action"] in {"REVIEW", "HOLD", "REJECT"}
     assert body["advice"]["steps"]
@@ -79,10 +79,14 @@ def test_history_filters_paging_and_stats(client, make_image):
     page = client.get("/api/inspections", params={"limit": 2}).json()
     assert page["total"] == 5 and len(page["items"]) == 2
     defects = client.get("/api/inspections", params={"verdict": "DEFECT"}).json()
-    assert defects["total"] >= 3
+    unsure = client.get("/api/inspections", params={"verdict": "UNSURE"}).json()
+    assert defects["total"] + unsure["total"] >= 3
 
     stats = client.get("/api/stats").json()
     assert stats["total"] == 5
+    assert stats["unsure"] + stats["defects"] <= 5
+    assert "review_rate" in stats
+    assert sum(stats["by_severity"].values()) == stats["defects"]
     assert stats["defects"] == defects["total"]
     assert stats["by_category"][0]["category"] == "widget"
     assert sum(d["total"] for d in stats["daily"]) == 5

@@ -7,6 +7,7 @@ The detector is **PatchCore** ([Roth et al., CVPR 2022](https://arxiv.org/abs/21
 ## Features
 
 - **Defect detection and localisation.** Each image gets an anomaly score, a pass/defect verdict and a heatmap. One model is trained per product category.
+- **Knows when it isn't sure.** Scores too close to the threshold are marked *Unsure* and sent to a person instead of being decided automatically. Evaluation reports how much this lowers the automatic error rate, and at what review cost.
 - **Severity and maintenance advice.** Results are graded *none / low / medium / high*. The actions are PASS, REVIEW, HOLD or REJECT, each with concrete steps that depend on where the defect is and whether the product is a texture or an object.
 - **Inspection history.** Every inspection is stored with its images, and you can filter, page through, open and delete records. SQLite by default, PostgreSQL in Docker Compose.
 - **Dashboard.** Shows totals, defect rate, inspections per day, defects by severity and defect rate per product.
@@ -22,6 +23,7 @@ The detector is **PatchCore** ([Roth et al., CVPR 2022](https://arxiv.org/abs/21
 2. **Memory bank.** Patch descriptors from all good training images are reduced to a representative 10% with **greedy coreset sampling**, as in the paper.
 3. **Scoring.** Each patch of a new image is compared with its nearest neighbour in the memory bank. These distances form the heatmap, and the largest one is the image score.
 4. **Threshold.** 10% of the good training images are held out and never enter the memory bank. The threshold is *mean + 3 × std* of their scores, so no test labels are used to set it.
+5. **Review band.** Scores within one standard deviation of the threshold (the same held-out spread) are *Unsure*: within normal variation of the boundary, so the model shouldn't decide alone.
 
 The full walkthrough, with the reasons behind each choice, is in [docs/how-it-works.md](docs/how-it-works.md).
 
@@ -66,13 +68,14 @@ _Results will be added after running the full evaluation._ No local GPU? [`noteb
 - **Image AUROC**: how well scores separate good from defective images, regardless of threshold.
 - **Pixel AUROC**: how well the heatmap matches the ground-truth defect masks, computed over all test pixels together.
 - **Precision / recall / F1**: at the threshold chosen from held-out good images. The best possible F1 is also saved in `results.json`, for reference only, because choosing it uses test labels.
+- **Sent to review / error with and without review**: the share of test images marked *Unsure*, and the error rate on the remaining, automatically decided images compared with deciding everything automatically. `results.json` also has the full risk–coverage trade-off for review bands from 0 to 3 standard deviations wide.
 
 ## API
 
 | Method | Path | Description |
 |---|---|---|
 | GET | `/api/health` | Status and number of trained models |
-| GET | `/api/models` | Trained categories with thresholds |
+| GET | `/api/models` | Trained categories with thresholds and review bands |
 | POST | `/api/inspections` | Form fields `category` + `file` (image ≤ 10 MB). Runs and stores an inspection |
 | GET | `/api/inspections` | History. `limit`, `offset`, `category`, `verdict`, `severity` |
 | GET | `/api/inspections/{id}` | One inspection |

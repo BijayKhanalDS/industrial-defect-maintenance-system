@@ -45,13 +45,15 @@ def build_report(record: Inspection, image_path: Path, overlay_path: Path) -> by
 
     # Verdict badge
     y -= 16 * mm
-    colour = SEVERITY_COLOURS.get(record.severity, INK)
+    colour = (colors.HexColor("#b98900") if record.verdict == "UNSURE"
+              else SEVERITY_COLOURS.get(record.severity, INK))
     c.setFillColor(colour)
     c.roundRect(left, y - 2 * mm, 62 * mm, 12 * mm, 2 * mm, stroke=0, fill=1)
     c.setFillColor(colors.white)
     c.setFont("Helvetica-Bold", 13)
-    c.drawCentredString(left + 31 * mm, y + 1.8 * mm,
-                        f"{record.verdict}  ·  {record.severity.upper()}")
+    label = ("UNSURE · REVIEW" if record.verdict == "UNSURE"
+             else f"{record.verdict}  ·  {record.severity.upper()}")
+    c.drawCentredString(left + 31 * mm, y + 1.8 * mm, label)
     c.setFillColor(INK)
     c.setFont("Helvetica-Bold", 12)
     c.drawString(left + 70 * mm, y + 2 * mm, f"Action: {record.action}")

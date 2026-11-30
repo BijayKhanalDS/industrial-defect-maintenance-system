@@ -17,7 +17,8 @@ from .patchcore import PatchCore
 class InspectionResult:
     score: float
     threshold: float
-    is_defective: bool
+    is_defective: bool          # score >= threshold
+    decision: str               # OK / UNSURE / DEFECT (UNSURE = inside the review band)
     defect_area_pct: float      # share of pixels whose anomaly score exceeds the threshold
     anomaly_map: np.ndarray     # (H, W) float32
     image: np.ndarray           # (H, W, 3) uint8, the cropped input as the model saw it
@@ -35,6 +36,7 @@ def inspect_image(model: PatchCore, image: Image.Image) -> InspectionResult:
         score=score,
         threshold=float(model.threshold),
         is_defective=score >= model.threshold,
+        decision=model.decide(score),
         defect_area_pct=float((amap >= model.threshold).mean() * 100),
         anomaly_map=amap,
         image=_denormalise(tensor),

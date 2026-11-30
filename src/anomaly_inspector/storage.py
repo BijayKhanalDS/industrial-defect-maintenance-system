@@ -31,7 +31,7 @@ class Inspection(Base):
     filename: Mapped[str] = mapped_column(String(255))
     score: Mapped[float] = mapped_column(Float)
     threshold: Mapped[float] = mapped_column(Float)
-    verdict: Mapped[str] = mapped_column(String(16), index=True)      # OK / DEFECT
+    verdict: Mapped[str] = mapped_column(String(16), index=True)      # OK / UNSURE / DEFECT
     severity: Mapped[str] = mapped_column(String(16), index=True)
     defect_area_pct: Mapped[float] = mapped_column(Float)
     location: Mapped[str | None] = mapped_column(String(32), nullable=True)
@@ -121,9 +121,13 @@ class InspectionStore:
             total = s.scalar(select(func.count(Inspection.id))) or 0
             defects = s.scalar(select(func.count(Inspection.id))
                                .where(Inspection.verdict == "DEFECT")) or 0
+            unsure = s.scalar(select(func.count(Inspection.id))
+                              .where(Inspection.verdict == "UNSURE")) or 0
             avg_latency = s.scalar(select(func.avg(Inspection.latency_ms)))
+            # Severity breakdown of parts judged defective (not those sent to review).
             by_severity = dict(s.execute(
-                select(Inspection.severity, func.count()).group_by(Inspection.severity)).all())
+                select(Inspection.severity, func.count())
+                .where(Inspection.verdict == "DEFECT").group_by(Inspection.severity)).all())
             by_category = [
                 {"category": c, "total": t, "defects": int(d or 0)}
                 for c, t, d in s.execute(
@@ -138,16 +142,20 @@ class InspectionStore:
 
         # Group by day in Python: portable across SQLite and PostgreSQL.
         today = datetime.now(timezone.utc).date()
-        daily = {today - timedelta(days=i): {"total": 0, "defects": 0} for i in range(days)}
+        daily = {today - timedelta(days=i): {"total": 0, "defects": 0, "unsure": 0}
+                 for i in range(days)}
         for created, verdict in recent:
             day = created.date()
             if day in daily:
                 daily[day]["total"] += 1
                 daily[day]["defects"] += verdict == "DEFECT"
+                daily[day]["unsure"] += verdict == "UNSURE"
         return {
             "total": total,
             "defects": defects,
             "defect_rate": (defects / total) if total else 0.0,
+            "unsure": unsure,
+            "review_rate": (unsure / total) if total else 0.0,
             "avg_latency_ms": float(avg_latency) if avg_latency is not None else None,
             "by_severity": {k: by_severity.get(k, 0) for k in ("none", "low", "medium", "high")},
             "by_category": by_category,

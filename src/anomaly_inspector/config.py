@@ -38,6 +38,10 @@ class PatchCoreConfig:
     validation_fraction: float = 0.1
     # Threshold = mean + k * std of the held-out good scores.
     threshold_std_factor: float = 3.0
+    # Scores within this many standard deviations of the threshold are
+    # "unsure" and go to a person instead of being decided automatically.
+    # 0 disables the review band.
+    review_band_std: float = 1.0
 
     seed: int = 0
 

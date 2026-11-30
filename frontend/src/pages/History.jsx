@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useState } from "react";
 import { api, formatTime, prettyCategory } from "../api.js";
-import InspectionDetail, { SeverityTag } from "../components/InspectionDetail.jsx";
+import InspectionDetail, { SeverityTag, VERDICT_LABEL } from "../components/InspectionDetail.jsx";
 
 const PAGE = 20;
 
@@ -51,7 +51,8 @@ export default function History() {
         </label>
         <label className="field"><span>Verdict</span>
           <select value={filters.verdict} onChange={setFilter("verdict")}>
-            <option value="">Any</option><option value="DEFECT">Defect</option><option value="OK">Pass</option>
+            <option value="">Any</option><option value="DEFECT">Defect</option>
+            <option value="UNSURE">Unsure (sent to review)</option><option value="OK">Pass</option>
           </select>
         </label>
         <label className="field"><span>Severity</span>
@@ -85,8 +86,8 @@ export default function History() {
                   <td>{formatTime(r.created_at)}</td>
                   <td>{prettyCategory(r.category)}</td>
                   <td className="file">{r.filename}</td>
-                  <td><span className={`verdict-chip ${r.verdict === "DEFECT" ? "is-defect" : ""}`}>
-                    {r.verdict === "DEFECT" ? "Defect" : "Pass"}</span></td>
+                  <td><span className={`verdict-chip is-${r.verdict.toLowerCase()}`}>
+                    {VERDICT_LABEL[r.verdict]}</span></td>
                   <td><SeverityTag severity={r.severity} /></td>
                   <td className="num">{r.score.toFixed(2)}</td>
                   <td className="num">{r.defect_area_pct.toFixed(1)}%</td>

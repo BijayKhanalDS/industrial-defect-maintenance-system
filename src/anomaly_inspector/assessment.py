@@ -78,8 +78,19 @@ class MaintenanceAdvice:
 
 
 def recommend(category: str, severity: Severity, area_pct: float,
-              location: str | None, rules: SeverityRules = SeverityRules()) -> MaintenanceAdvice:
+              location: str | None, rules: SeverityRules = SeverityRules(),
+              unsure: bool = False) -> MaintenanceAdvice:
     where = f" in the {location} area" if location else ""
+    if unsure:
+        # The score is within normal variation of the threshold: the model
+        # can't tell, so a person decides, and their answer becomes data.
+        return MaintenanceAdvice(
+            "REVIEW", "medium", "Too close to call: the model is unsure about this part.",
+            [f"Have an inspector check the part{where or ''} by eye and record PASS or DEFECT.",
+             "Keep the image and the inspector's decision; reviewed borderline cases are the "
+             "most useful data for retuning the threshold.",
+             "If many parts land here, recalibrate the model on recent good images "
+             "(lighting or material may have drifted)."])
     is_texture = category in TEXTURE_CATEGORIES
     process = ("material supply and surface treatment" if is_texture
                else "handling, assembly and tooling stations")

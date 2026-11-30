@@ -83,6 +83,8 @@ class PatchCore:
         self.extractor = PatchFeatureExtractor(self.config).to(self.device)
         self.memory_bank: torch.Tensor | None = None
         self.threshold: float | None = None
+        # Spread of scores on held-out good images; sets the review band width.
+        self.normal_score_std: float = 0.0
         self.category: str | None = None
 
     # ------------------------------------------------------------------ fit
@@ -105,7 +107,23 @@ class PatchCore:
         scores = torch.cat([self.predict(images).scores for images, *_ in loader])
         std = scores.std(unbiased=True) if scores.numel() > 1 else torch.tensor(0.0)
         self.threshold = float(scores.mean() + self.config.threshold_std_factor * std)
+        self.normal_score_std = float(std)
         return self.threshold
+
+    @property
+    def review_band(self) -> tuple[float, float]:
+        """(low, high): scores in [low, high) are too close to call."""
+        half = self.config.review_band_std * self.normal_score_std
+        return self.threshold - half, self.threshold + half
+
+    def decide(self, score: float) -> str:
+        """OK, UNSURE or DEFECT for one image score."""
+        low, high = self.review_band
+        if score >= high:
+            return "DEFECT"
+        if score >= low and high > low:
+            return "UNSURE"
+        return "DEFECT" if score >= self.threshold else "OK"
 
     # -------------------------------------------------------------- predict
     def predict(self, images: torch.Tensor) -> Prediction:
@@ -135,6 +153,7 @@ class PatchCore:
             "config": self.config.to_dict(),
             "category": self.category,
             "threshold": self.threshold,
+            "normal_score_std": self.normal_score_std,
             "memory_bank": self.memory_bank.cpu(),
         }, path)
 
@@ -146,5 +165,6 @@ class PatchCore:
         model = cls(PatchCoreConfig.from_dict(state["config"]), device=device)
         model.memory_bank = state["memory_bank"].to(model.device)
         model.threshold = state["threshold"]
+        model.normal_score_std = state.get("normal_score_std", 0.0)
         model.category = state["category"]
         return model

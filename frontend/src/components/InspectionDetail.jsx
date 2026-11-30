@@ -39,13 +39,17 @@ export function CompareView({ id }) {
   );
 }
 
+export const VERDICT_LABEL = { OK: "Pass", UNSURE: "Unsure", DEFECT: "Defect" };
+
 export function Verdict({ record }) {
-  const defect = record.verdict === "DEFECT";
+  const style = { OK: "stamp-ok", UNSURE: "stamp-unsure", DEFECT: "stamp-defect" }[record.verdict];
   return (
-    <div className={`stamp ${defect ? "stamp-defect" : "stamp-ok"}`}>
-      <div className="stamp-word">{defect ? "Defect" : "Pass"}</div>
+    <div className={`stamp ${style}`}>
+      <div className="stamp-word">{VERDICT_LABEL[record.verdict]}</div>
       <div className="stamp-meta">
-        <SeverityTag severity={record.severity} />
+        {record.verdict === "UNSURE"
+          ? <span>Too close to the threshold to decide automatically</span>
+          : <SeverityTag severity={record.severity} />}
         <span>Action: <strong>{record.action}</strong></span>
       </div>
     </div>

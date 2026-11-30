@@ -45,7 +45,9 @@ def cmd_evaluate(args) -> None:
             continue
         r = evaluate_category(PatchCore.load(path, args.device), args.data_root, args.batch_size)
         pix = "–" if r.pixel_auroc is None else f"{r.pixel_auroc:.3f}"
-        print(f"[{cat}] image AUROC {r.image_auroc:.3f} | pixel AUROC {pix} | F1 {r.f1:.3f}")
+        print(f"[{cat}] image AUROC {r.image_auroc:.3f} | pixel AUROC {pix} | F1 {r.f1:.3f} | "
+              f"review {100 * r.review_rate:.1f}% -> automatic error "
+              f"{100 * r.error_rate_without_review:.1f}% to {100 * r.auto_error_rate:.1f}%")
         results.append(r)
     if results:
         print(f"Results written to {write_results(results, args.out)}")
@@ -62,9 +64,10 @@ def cmd_predict(args) -> None:
     result = inspect_image(model, Image.open(args.image))
     severity = classify_severity(result.score, result.threshold, result.defect_area_pct)
     location = locate_defect(result.anomaly_map, result.threshold)
-    advice = recommend(model.category or "", severity, result.defect_area_pct, location)
+    advice = recommend(model.category or "", severity, result.defect_area_pct, location,
+                       unsure=result.decision == "UNSURE")
     print(json.dumps({
-        "verdict": "DEFECT" if result.is_defective else "OK",
+        "verdict": result.decision,
         "severity": severity.value,
         "score": round(result.score, 4),
         "threshold": round(result.threshold, 4),

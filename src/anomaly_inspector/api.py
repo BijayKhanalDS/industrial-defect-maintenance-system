@@ -65,11 +65,12 @@ def _run_inspection(model: PatchCore, category: str, image: Image.Image) -> dict
     latency = (time.perf_counter() - start) * 1000
     severity = classify_severity(result.score, result.threshold, result.defect_area_pct)
     location = locate_defect(result.anomaly_map, result.threshold)
-    advice = recommend(category, severity, result.defect_area_pct, location)
+    advice = recommend(category, severity, result.defect_area_pct, location,
+                       unsure=result.decision == "UNSURE")
     return {
         "fields": dict(
             category=category, score=result.score, threshold=result.threshold,
-            verdict="DEFECT" if result.is_defective else "OK", severity=severity.value,
+            verdict=result.decision, severity=severity.value,
             defect_area_pct=result.defect_area_pct, location=location,
             action=advice.action, advice=advice.to_dict(), latency_ms=latency),
         "image": Image.fromarray(result.image),
@@ -98,7 +99,9 @@ def create_app(settings: Settings) -> FastAPI:
         out = []
         for name in registry.available():
             m = registry.get(name)
+            low, high = m.review_band
             out.append({"category": name, "threshold": m.threshold,
+                        "review_band": [low, high],
                         "memory_bank_size": int(m.memory_bank.shape[0])})
         return out
 

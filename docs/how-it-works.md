@@ -48,6 +48,20 @@ The score is just a distance. To say "OK" or "DEFECT" you need a cut-off, and ho
 
 That makes the reported precision, recall and F1 honest. The best-possible F1 is also saved, but it's clearly marked as a reference only.
 
+## 4b. Knowing when not to decide: the review band
+
+A score just below the threshold and one just above it are almost the same. Calling one "OK" and the other "DEFECT" with equal confidence pretends to a precision the model doesn't have. So scores close to the threshold get a third answer, **Unsure**, and go to a person.
+
+How close is "close"? The band is the threshold ± one standard deviation of the scores of held-out *good* images, the same images used to set the threshold. That's the size of normal variation, so a part inside the band is within normal noise of the boundary. Nothing about the band is tuned on test labels.
+
+This is **selective prediction**: the model trades *coverage* (the share of parts decided automatically) for lower *risk* (the error rate on those parts). Evaluation reports both:
+
+- the share of test images sent to review,
+- the error rate on automatic decisions, compared with deciding everything automatically,
+- a **risk–coverage curve**: the same numbers for bands from 0 to 3 standard deviations wide, so a plant can pick its own trade-off. One more inspector-minute per hundred parts buys this much less risk.
+
+Reviewed borderline parts are also the most useful new data. Each one is a hard case with a human label, which is exactly what you'd want for retuning the threshold later. The advice for an *Unsure* part says to keep it for that reason.
+
 ## 5. Evaluation metrics
 
 - **Image AUROC** measures ranking: the chance that a random defective image scores higher than a random good one. It doesn't depend on the threshold, which is why papers report it.
@@ -108,6 +122,8 @@ In production FastAPI serves the built files, so there is a single server. In de
 **Where does it struggle?** Defects that look like normal variation, such as subtle defects on screws or capsules, and very small defects below the patch resolution. Lighting or camera changes between training and use also make normal parts look unusual.
 
 **How would you make it faster?** Use a GPU, a smaller coreset ratio or an approximate nearest-neighbour index such as FAISS. You could also reduce the feature dimension.
+
+**Why not just trust the threshold?** Close to the boundary the score is within noise, so a hard yes/no there is overconfident. The review band makes the model's uncertainty visible and routes exactly those cases to a person. The risk–coverage numbers show what that costs and what it buys.
 
 **Why rules for severity instead of a model?** There are no labels for "how serious" a defect is in MVTec, so there's nothing to learn from. Rules based on two understandable signals are honest about that, and easy to adjust.
 

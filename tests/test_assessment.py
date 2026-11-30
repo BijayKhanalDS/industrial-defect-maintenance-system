@@ -42,3 +42,9 @@ def test_texture_and_object_advice_differ():
 def test_widespread_anomaly_suggests_camera_check():
     advice = recommend("bottle", Severity.HIGH, 40.0, "centre")
     assert "camera" in advice.steps[-1]
+
+
+def test_unsure_advice_asks_for_a_person():
+    advice = recommend("bottle", Severity.LOW, 0.5, "centre", unsure=True)
+    assert advice.action == "REVIEW"
+    assert "unsure" in advice.summary

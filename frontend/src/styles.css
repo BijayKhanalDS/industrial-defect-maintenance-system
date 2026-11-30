@@ -12,6 +12,8 @@
   --pass: #2f7d52;
   --chart-ok: #3b7dc4;
   --chart-defect: #c6402f;
+  --chart-unsure: #c98f00;
+  --unsure-ink: #8a6200;
   --sev-none: #2f7d52;
   --sev-low: #a37c00;
   --sev-medium: #d0601c;
@@ -30,7 +32,9 @@
     --rule-soft: #26302c;
     --pass: #5fbf88;
     --chart-ok: #5b9be0;
-    --chart-defect: #e8634f;
+    --chart-defect: #e35470;
+    --chart-unsure: #c49526;
+    --unsure-ink: #e0b030;
     --sev-none: #5fbf88;
     --sev-low: #d9b13a;
     --sev-medium: #f08a46;
@@ -139,6 +143,8 @@ select {
   border: 8px solid transparent;
 }
 .stamp-defect .stamp-word { color: var(--sev-high); }
+.stamp-unsure { border: 3px solid var(--signal); }
+.stamp-unsure .stamp-word { color: var(--unsure-ink); }
 @media (prefers-reduced-motion: no-preference) {
   .result .stamp { animation: stamp-in .32s cubic-bezier(.2, 1.4, .4, 1); }
   @keyframes stamp-in { from { transform: scale(1.08) rotate(-1.5deg); opacity: 0; } }
@@ -176,6 +182,7 @@ select {
 .num, .table .num { text-align: right; }
 .verdict-chip { font-weight: 600; color: var(--pass); }
 .verdict-chip.is-defect { color: var(--sev-high); }
+.verdict-chip.is-unsure { color: var(--unsure-ink); }
 .pager { display: flex; gap: 14px; align-items: center; justify-content: flex-end; margin-top: 14px; color: var(--muted); }
 
 .drawer-backdrop { position: fixed; inset: 0; background: rgb(10 14 12 / .45); display: flex; justify-content: flex-end; z-index: 10; }
@@ -195,6 +202,7 @@ select {
 .tile span { font-size: 13px; color: var(--muted); }
 .tile strong { font: 700 40px/1 var(--display); }
 .tile small { font: 500 16px var(--body); color: var(--muted); }
+.tile .tile-note { font: 400 13px var(--body); margin-top: 4px; }
 .panel { background: var(--panel); border: 1px solid var(--rule); border-radius: 6px; padding: 20px; margin-bottom: 20px; }
 .panel-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 20px; }
 .scroll-x { overflow-x: auto; }
@@ -206,11 +214,13 @@ select {
 .chart .axis { fill: var(--muted); font: 12px var(--body); }
 .bar-ok { fill: var(--chart-ok); }
 .bar-defect { fill: var(--chart-defect); }
+.bar-unsure { fill: var(--chart-unsure); }
 .legend { display: flex; gap: 18px; font-size: 13px; color: var(--muted); margin-bottom: 8px; }
 .legend span { display: inline-flex; align-items: center; gap: 6px; }
 .key { width: 12px; height: 12px; border-radius: 3px; display: inline-block; }
 .key-ok { background: var(--chart-ok); }
 .key-defect { background: var(--chart-defect); }
+.key-unsure { background: var(--chart-unsure); }
 .tooltip {
   position: absolute; top: 24px; transform: translateX(-50%); pointer-events: none;
   background: var(--ink); color: var(--panel); border-radius: 4px; padding: 8px 10px;
@@ -226,6 +236,7 @@ select {
 .table-compact td, .table-compact th { padding: 8px 6px; }
 .ratebar { display: inline-block; width: 90px; height: 8px; border-radius: 4px; background: var(--rule-soft); margin-right: 10px; vertical-align: middle; overflow: hidden; }
 .ratebar span { display: block; height: 100%; background: var(--chart-defect); border-radius: 4px; }
+@media (max-width: 860px) { .tile strong { font-size: 34px; } }
 
 /* ---------- small screens ---------- */
 @media (max-width: 860px) {

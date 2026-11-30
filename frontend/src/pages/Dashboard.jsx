@@ -37,10 +37,11 @@ function DailyChart({ daily }) {
     <div className="chart" ref={ref}>
       <div className="legend">
         <span><i className="key key-ok" />Passed</span>
+        <span><i className="key key-unsure" />Sent to review</span>
         <span><i className="key key-defect" />Defective</span>
       </div>
       <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img"
-           aria-label="Inspections per day, split into passed and defective">
+           aria-label="Inspections per day, split into passed, sent to review and defective">
         {ticks.map((t) => (
           <g key={t}>
             <line x1={padL} x2={W} y1={y(t)} y2={y(t)} className="grid" />
@@ -49,16 +50,18 @@ function DailyChart({ daily }) {
         ))}
         {daily.map((d, i) => {
           const x = padL + i * step + (step - bw) / 2;
-          const ok = d.total - d.defects;
-          const yOk = y(ok), yAll = y(d.total);
+          // Stack bottom-up: passed, sent to review, defective (2px gap between segments).
+          const parts = [["ok", d.total - d.defects - d.unsure], ["unsure", d.unsure], ["defect", d.defects]];
+          let base = 0;
+          const segs = parts.filter(([, v]) => v > 0).map(([k, v], j) => {
+            const top = y(base + v), bottom = y(base) - (j > 0 ? 2 : 0);
+            base += v;
+            return <rect key={k} x={x} y={top} width={bw} height={Math.max(0, bottom - top)} rx="3" className={`bar-${k}`} />;
+          });
           return (
             <g key={d.date} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
               <rect x={padL + i * step} y={padT} width={step} height={H - padT - padB} fill="transparent" />
-              {ok > 0 && <rect x={x} y={yOk} width={bw} height={y(0) - yOk} rx="3" className="bar-ok" />}
-              {d.defects > 0 && (
-                <rect x={x} y={yAll} width={bw} height={Math.max(0, yOk - yAll - (ok > 0 ? 2 : 0))}
-                      rx="3" className="bar-defect" />
-              )}
+              {segs}
               {i % labelEvery === 0 && (
                 <text x={x + bw / 2} y={H - 8} className="axis" textAnchor="middle">{day(d.date)}</text>
               )}
@@ -70,6 +73,7 @@ function DailyChart({ daily }) {
         <div className="tooltip" style={{ left: `${((padL + (hover + 0.5) * step) / W) * 100}%` }}>
           <strong>{day(daily[hover].date)}</strong>
           <span>{daily[hover].total} inspected</span>
+          <span>{daily[hover].unsure} sent to review</span>
           <span>{daily[hover].defects} defective</span>
         </div>
       )}
@@ -134,8 +138,10 @@ export default function Dashboard() {
 
       <div className="tiles">
         <div className="tile"><span>Parts inspected</span><strong>{stats.total}</strong></div>
-        <div className="tile"><span>Defective</span><strong>{stats.defects}</strong></div>
-        <div className="tile"><span>Defect rate</span><strong>{(stats.defect_rate * 100).toFixed(1)}%</strong></div>
+        <div className="tile"><span>Defective</span><strong>{stats.defects}</strong>
+          <small className="tile-note">{(stats.defect_rate * 100).toFixed(1)}% of parts</small></div>
+        <div className="tile"><span>Sent to review</span><strong>{stats.unsure}</strong>
+          <small className="tile-note">{(stats.review_rate * 100).toFixed(1)}% too close to call</small></div>
         <div className="tile"><span>Average inference</span>
           <strong>{stats.avg_latency_ms ? Math.round(stats.avg_latency_ms) : "—"}<small> ms</small></strong></div>
       </div>

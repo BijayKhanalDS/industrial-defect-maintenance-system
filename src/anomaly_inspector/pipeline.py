@@ -45,6 +45,11 @@ class EvaluationResult:
     f1: float
     best_f1: float
     best_f1_threshold: float
+    # Selective prediction: images inside the review band go to a person.
+    review_rate: float              # share of images sent to review
+    auto_error_rate: float          # error rate on images decided automatically
+    error_rate_without_review: float
+    risk_coverage: list[dict]       # the same at several band widths
     ms_per_image: float
 
     def to_dict(self) -> dict:
@@ -59,6 +64,32 @@ def _best_f1(labels: np.ndarray, scores: np.ndarray) -> tuple[float, float]:
         if f > best:
             best, best_t = f, float(t)
     return float(best), best_t
+
+
+def _selective(labels: np.ndarray, scores: np.ndarray, low: float, high: float) -> dict:
+    """Error rate on the images the model decides itself, and how many it defers."""
+    unsure = (scores >= low) & (scores < high)
+    auto = ~unsure
+    # Outside the band, "score >= high" is the same as "score >= threshold".
+    errors = (scores[auto] >= high) != labels[auto].astype(bool)
+    return {
+        "review_rate": float(unsure.mean()),
+        "auto_error_rate": float(errors.mean()) if auto.any() else 0.0,
+    }
+
+
+def risk_coverage(labels: np.ndarray, scores: np.ndarray, threshold: float, normal_std: float,
+                  widths=(0.0, 0.5, 1.0, 1.5, 2.0, 3.0)) -> list[dict]:
+    """How the automatic error rate falls as more images are sent to review.
+
+    Each band is threshold ± width × (std of held-out good scores).
+    """
+    out = []
+    for w in widths:
+        half = w * normal_std
+        r = _selective(labels, scores, threshold - half, threshold + half)
+        out.append({"band_std": w, "coverage": 1 - r["review_rate"], **r})
+    return out
 
 
 def evaluate_category(model: PatchCore, data_root: str | Path, batch_size: int = 8
@@ -90,6 +121,8 @@ def evaluate_category(model: PatchCore, data_root: str | Path, batch_size: int =
         if 0 < pl.sum() < pl.size:
             pixel_auroc = float(roc_auc_score(pl, np.concatenate(pix_scores).astype(np.float32)))
     best_f1, best_t = _best_f1(labels, scores)
+    curve = risk_coverage(labels, scores, model.threshold, model.normal_score_std)
+    current = _selective(labels, scores, *model.review_band)
 
     return EvaluationResult(
         category=model.category,
@@ -103,6 +136,10 @@ def evaluate_category(model: PatchCore, data_root: str | Path, batch_size: int =
         f1=float(f1_score(labels, decisions, zero_division=0)),
         best_f1=best_f1,
         best_f1_threshold=best_t,
+        review_rate=current["review_rate"],
+        auto_error_rate=current["auto_error_rate"],
+        error_rate_without_review=float(np.mean(decisions != labels.astype(bool))),
+        risk_coverage=curve,
         ms_per_image=1000 * elapsed / max(1, labels.size),
     )
 
@@ -116,11 +153,15 @@ def write_results(results: list[EvaluationResult], out_dir: str | Path) -> Path:
     def fmt(v):
         return "–" if v is None else f"{v:.3f}"
 
-    rows = ["| Category | Image AUROC | Pixel AUROC | Precision | Recall | F1 |",
-            "|---|---|---|---|---|---|"]
+    pct = lambda v: f"{100 * v:.1f}%"
+    rows = ["| Category | Image AUROC | Pixel AUROC | Precision | Recall | F1 "
+            "| Sent to review | Error (no review) | Error (automatic) |",
+            "|---|---|---|---|---|---|---|---|---|"]
     for r in results:
         rows.append(f"| {r.category} | {fmt(r.image_auroc)} | {fmt(r.pixel_auroc)} | "
-                    f"{fmt(r.precision)} | {fmt(r.recall)} | {fmt(r.f1)} |")
+                    f"{fmt(r.precision)} | {fmt(r.recall)} | {fmt(r.f1)} | "
+                    f"{pct(r.review_rate)} | {pct(r.error_rate_without_review)} | "
+                    f"{pct(r.auto_error_rate)} |")
     if len(results) > 1:
         mean = lambda xs: float(np.mean([x for x in xs if x is not None])) if any(
             x is not None for x in xs) else None
@@ -128,7 +169,10 @@ def write_results(results: list[EvaluationResult], out_dir: str | Path) -> Path:
             f"| **mean** | {fmt(mean([r.image_auroc for r in results]))} | "
             f"{fmt(mean([r.pixel_auroc for r in results]))} | "
             f"{fmt(mean([r.precision for r in results]))} | "
-            f"{fmt(mean([r.recall for r in results]))} | {fmt(mean([r.f1 for r in results]))} |")
+            f"{fmt(mean([r.recall for r in results]))} | {fmt(mean([r.f1 for r in results]))} | "
+            f"{pct(mean([r.review_rate for r in results]))} | "
+            f"{pct(mean([r.error_rate_without_review for r in results]))} | "
+            f"{pct(mean([r.auto_error_rate for r in results]))} |")
     table = out / "results.md"
     table.write_text("\n".join(rows) + "\n")
     return table

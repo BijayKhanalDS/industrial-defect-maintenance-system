@@ -67,3 +67,43 @@ def test_save_and_load_roundtrip(trained_model, tmp_path):
     assert loaded.category == "widget"
     assert loaded.threshold == trained_model.threshold
     assert torch.allclose(loaded.predict(x).scores, trained_model.predict(x).scores)
+
+
+def test_review_band_decisions(trained_model):
+    low, high = trained_model.review_band
+    assert low < trained_model.threshold < high
+    assert trained_model.decide(low - 1e-6) == "OK"
+    assert trained_model.decide(trained_model.threshold) == "UNSURE"
+    assert trained_model.decide(high) == "DEFECT"
+
+
+def test_review_band_can_be_disabled(trained_model):
+    import copy
+    model = copy.copy(trained_model)
+    model.config = copy.copy(trained_model.config)
+    model.config.review_band_std = 0.0
+    assert model.decide(model.threshold - 1e-6) == "OK"
+    assert model.decide(model.threshold) == "DEFECT"
+
+
+def test_risk_coverage():
+    import numpy as np
+    from anomaly_inspector.pipeline import risk_coverage
+    labels = np.array([0, 0, 0, 0, 1, 1, 1, 1])
+    scores = np.array([0.1, 0.2, 0.8, 1.05, 0.95, 1.5, 2.0, 3.0])  # two errors near 1.0
+    curve = risk_coverage(labels, scores, threshold=1.0, normal_std=0.1, widths=(0, 1))
+    assert curve[0]["coverage"] == 1.0 and curve[0]["auto_error_rate"] == 2 / 8
+    # +-0.1 around 1.0 defers the two borderline mistakes, so nothing automatic is wrong
+    assert curve[1]["review_rate"] == 2 / 8 and curve[1]["auto_error_rate"] == 0.0
+
+
+def test_evaluation_reports_review_metrics(trained_model, dataset_root):
+    r = evaluate_category(trained_model, dataset_root, batch_size=4)
+    assert 0.0 <= r.review_rate <= 1.0
+    assert r.risk_coverage[0]["band_std"] == 0.0 and r.risk_coverage[0]["review_rate"] == 0.0
+
+
+def test_review_band_survives_save_and_load(trained_model, tmp_path):
+    trained_model.save(tmp_path / "m.pt")
+    loaded = PatchCore.load(tmp_path / "m.pt", device="cpu")
+    assert loaded.review_band == trained_model.review_band
