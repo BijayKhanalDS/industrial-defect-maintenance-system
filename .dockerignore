@@ -1,0 +1,9 @@
+.git
+**/node_modules
+frontend/dist
+data
+models
+results
+**/__pycache__
+*.egg-info
+.pytest_cache

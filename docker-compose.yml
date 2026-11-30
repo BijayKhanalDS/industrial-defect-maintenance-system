@@ -1,0 +1,32 @@
+# App + PostgreSQL. Train models first so that ./models contains <category>.pt
+# files, then run:  docker compose up --build   and open http://localhost:8000
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: inspector
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me}
+      POSTGRES_DB: inspections
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U inspector -d inspections"]
+      interval: 5s
+      retries: 10
+
+  app:
+    build: .
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgresql+psycopg://inspector:${POSTGRES_PASSWORD:-change-me}@db:5432/inspections
+    ports:
+      - "8000:8000"
+    volumes:
+      - ./models:/models:ro
+      - appdata:/data
+
+volumes:
+  pgdata:
+  appdata:

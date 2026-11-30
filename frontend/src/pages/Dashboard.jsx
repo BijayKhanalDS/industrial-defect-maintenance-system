@@ -1,0 +1,176 @@
+import { useEffect, useRef, useState } from "react";
+import { Link } from "react-router-dom";
+import { api, prettyCategory, SEVERITY_LABEL } from "../api.js";
+
+/** Width of an element, kept up to date, so SVG text stays at a real 12px. */
+function useWidth() {
+  const ref = useRef(null);
+  const [width, setWidth] = useState(0);
+  useEffect(() => {
+    const ro = new ResizeObserver(([e]) => setWidth(Math.round(e.contentRect.width)));
+    ro.observe(ref.current);
+    return () => ro.disconnect();
+  }, []);
+  return [ref, width];
+}
+
+function niceTicks(max) {
+  const step = max <= 5 ? 1 : Math.ceil(max / 4 / Math.pow(10, Math.floor(Math.log10(max / 4)))) *
+    Math.pow(10, Math.floor(Math.log10(max / 4)));
+  const top = Math.ceil(max / step) * step;
+  return Array.from({ length: top / step + 1 }, (_, i) => i * step);
+}
+
+function DailyChart({ daily }) {
+  const [hover, setHover] = useState(null);
+  const [ref, width] = useWidth();
+  const W = Math.max(width, 280), H = 220, padL = 32, padB = 26, padT = 10;
+  const ticks = niceTicks(Math.max(1, ...daily.map((d) => d.total)));
+  const max = ticks[ticks.length - 1];
+  const step = (W - padL) / daily.length;
+  const bw = Math.max(4, Math.min(28, step - 8));
+  const y = (v) => padT + (H - padT - padB) * (1 - v / max);
+  const day = (iso) => new Date(iso + "T00:00").toLocaleDateString(undefined, { month: "short", day: "numeric" });
+  const labelEvery = Math.ceil(daily.length / Math.max(2, Math.floor(W / 90)));
+
+  return (
+    <div className="chart" ref={ref}>
+      <div className="legend">
+        <span><i className="key key-ok" />Passed</span>
+        <span><i className="key key-defect" />Defective</span>
+      </div>
+      <svg viewBox={`0 0 ${W} ${H}`} width={W} height={H} role="img"
+           aria-label="Inspections per day, split into passed and defective">
+        {ticks.map((t) => (
+          <g key={t}>
+            <line x1={padL} x2={W} y1={y(t)} y2={y(t)} className="grid" />
+            <text x={padL - 8} y={y(t) + 4} className="axis" textAnchor="end">{t}</text>
+          </g>
+        ))}
+        {daily.map((d, i) => {
+          const x = padL + i * step + (step - bw) / 2;
+          const ok = d.total - d.defects;
+          const yOk = y(ok), yAll = y(d.total);
+          return (
+            <g key={d.date} onMouseEnter={() => setHover(i)} onMouseLeave={() => setHover(null)}>
+              <rect x={padL + i * step} y={padT} width={step} height={H - padT - padB} fill="transparent" />
+              {ok > 0 && <rect x={x} y={yOk} width={bw} height={y(0) - yOk} rx="3" className="bar-ok" />}
+              {d.defects > 0 && (
+                <rect x={x} y={yAll} width={bw} height={Math.max(0, yOk - yAll - (ok > 0 ? 2 : 0))}
+                      rx="3" className="bar-defect" />
+              )}
+              {i % labelEvery === 0 && (
+                <text x={x + bw / 2} y={H - 8} className="axis" textAnchor="middle">{day(d.date)}</text>
+              )}
+            </g>
+          );
+        })}
+      </svg>
+      {hover !== null && (
+        <div className="tooltip" style={{ left: `${((padL + (hover + 0.5) * step) / W) * 100}%` }}>
+          <strong>{day(daily[hover].date)}</strong>
+          <span>{daily[hover].total} inspected</span>
+          <span>{daily[hover].defects} defective</span>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function SeverityBreakdown({ bySeverity }) {
+  const order = ["high", "medium", "low"];
+  const total = order.reduce((s, k) => s + bySeverity[k], 0);
+  if (!total) return <p className="muted">No defects recorded in this period.</p>;
+  return (
+    <>
+      <div className="segbar" role="img"
+           aria-label={order.map((k) => `${SEVERITY_LABEL[k]} ${bySeverity[k]}`).join(", ")}>
+        {order.filter((k) => bySeverity[k]).map((k) => (
+          <div key={k} className={`seg seg-${k}`} style={{ flexGrow: bySeverity[k] }}
+               title={`${SEVERITY_LABEL[k]}: ${bySeverity[k]}`} />
+        ))}
+      </div>
+      <ul className="seg-legend">
+        {order.map((k) => (
+          <li key={k}><span className={`sev sev-${k}`}><span className="sev-dot" />{SEVERITY_LABEL[k]}</span>
+            <strong>{bySeverity[k]}</strong></li>
+        ))}
+      </ul>
+    </>
+  );
+}
+
+export default function Dashboard() {
+  const [days, setDays] = useState(14);
+  const [stats, setStats] = useState(null);
+  const [error, setError] = useState("");
+
+  useEffect(() => { api.stats(days).then(setStats).catch((e) => setError(e.message)); }, [days]);
+
+  if (error) return <p className="error" role="alert">{error}</p>;
+  if (!stats) return <p className="muted">Loading…</p>;
+  if (stats.total === 0) {
+    return (
+      <div className="empty">
+        <h1>Nothing to show yet</h1>
+        <p>Statistics appear after the first inspection. <Link to="/">Inspect a part</Link>.</p>
+      </div>
+    );
+  }
+
+  return (
+    <>
+      <div className="page-head page-head-row">
+        <div>
+          <h1>Dashboard</h1>
+          <p>All-time totals, with the daily chart covering the selected period.</p>
+        </div>
+        <div className="seg-toggle" role="group" aria-label="Period">
+          {[7, 14, 30].map((d) => (
+            <button key={d} aria-pressed={days === d} onClick={() => setDays(d)}>{d} days</button>
+          ))}
+        </div>
+      </div>
+
+      <div className="tiles">
+        <div className="tile"><span>Parts inspected</span><strong>{stats.total}</strong></div>
+        <div className="tile"><span>Defective</span><strong>{stats.defects}</strong></div>
+        <div className="tile"><span>Defect rate</span><strong>{(stats.defect_rate * 100).toFixed(1)}%</strong></div>
+        <div className="tile"><span>Average inference</span>
+          <strong>{stats.avg_latency_ms ? Math.round(stats.avg_latency_ms) : "—"}<small> ms</small></strong></div>
+      </div>
+
+      <section className="panel">
+        <h2>Inspections per day</h2>
+        <DailyChart daily={stats.daily} />
+      </section>
+
+      <div className="panel-row">
+        <section className="panel">
+          <h2>Defects by severity</h2>
+          <SeverityBreakdown bySeverity={stats.by_severity} />
+        </section>
+        <section className="panel">
+          <h2>By product</h2>
+          <div className="scroll-x"><table className="table table-compact">
+            <thead><tr><th>Product</th><th className="num">Inspected</th><th className="num">Defective</th><th>Defect rate</th></tr></thead>
+            <tbody>
+              {stats.by_category.map((c) => {
+                const rate = c.total ? c.defects / c.total : 0;
+                return (
+                  <tr key={c.category}>
+                    <td>{prettyCategory(c.category)}</td>
+                    <td className="num">{c.total}</td>
+                    <td className="num">{c.defects}</td>
+                    <td><span className="ratebar"><span style={{ width: `${rate * 100}%` }} /></span>
+                      <span className="num">{(rate * 100).toFixed(0)}%</span></td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table></div>
+        </section>
+      </div>
+    </>
+  );
+}

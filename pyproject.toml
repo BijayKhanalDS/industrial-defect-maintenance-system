@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "anomaly-inspector"
-version = "0.1.0"
+version = "0.2.0"
 description = "Unsupervised visual defect detection (PatchCore) with a CLI, REST API and web UI"
 readme = "README.md"
 license = { file = "LICENSE" }
@@ -18,19 +18,19 @@ dependencies = [
     "fastapi>=0.110",
     "uvicorn",
     "python-multipart",
+    "sqlalchemy>=2.0",
+    "reportlab>=4.0",
 ]
 
 [project.optional-dependencies]
 dev = ["pytest", "httpx"]
+postgres = ["psycopg[binary]>=3.1"]
 
 [project.scripts]
 inspector = "anomaly_inspector.cli:main"
 
 [tool.setuptools.packages.find]
 where = ["src"]
-
-[tool.setuptools.package-data]
-anomaly_inspector = ["web/*.html"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

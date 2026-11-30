@@ -61,6 +61,44 @@ That makes the reported precision, recall and F1 honest. The best-possible F1 is
 - Inference runs in a thread pool so a slow image doesn't block other requests.
 - The heatmap colours are scaled **relative to the threshold** rather than to each image's own min/max. Otherwise a perfectly good part would still show bright red somewhere, because stretching any image's values to fill the colour range makes its highest point look alarming.
 
+## 7. Severity and maintenance advice (`assessment.py`)
+
+A verdict alone doesn't tell an operator what to do. Severity uses two numbers that mean the same thing for every product, so no per-product tuning is needed:
+
+- **Score ÷ threshold.** 1.0 is the boundary, and 2.0 means the worst patch is twice as unusual as the boundary.
+- **Flagged area.** This is the share of pixels above the threshold. A tiny but extreme spot and a wide, mild blemish both deserve attention, so either one can raise the level.
+
+| Severity | Rule (either condition) | Action |
+|---|---|---|
+| none | score below threshold | PASS |
+| low | otherwise | REVIEW |
+| medium | ratio ≥ 1.3 or area ≥ 3% | HOLD |
+| high | ratio ≥ 1.8 or area ≥ 10% | REJECT |
+
+The advice also uses two more facts:
+- **Where the defect is.** The centre of the flagged region is named on a 3×3 grid ("top right"), so the operator knows where to look.
+- **Texture or object.** For textures such as carpet, leather or wood, the advice points at material supply and surface treatment. For objects such as bottles or screws, it points at handling, assembly and tooling.
+
+If more than a quarter of the image is flagged, the advice says to check the camera first. A huge "defect" is often a lighting, focus or positioning problem.
+
+These are deliberately simple, readable rules. A real plant would tune the bands with its quality engineers. Being able to explain every rule is more useful here than a learned black box.
+
+## 8. History, dashboard and reports (`storage.py`, `report.py`)
+
+- **Storage.** Each inspection is a database row (scores, verdict, severity, advice) plus two PNG files on disk (photo and heatmap). Keeping images out of the database keeps it small and fast.
+- **SQLAlchemy** lets the same code run on SQLite (no setup, good for development) and PostgreSQL (Docker Compose). Tests run on SQLite, and the code has also been run against a real PostgreSQL server.
+- **Dashboard numbers** come from one `/api/stats` call. Per-day counts are grouped in Python rather than SQL, because date functions differ between SQLite and PostgreSQL.
+- **PDF reports** are drawn with ReportLab when requested, from the stored record and images, so they always match the history.
+
+## 9. Frontend (`frontend/`)
+
+React + Vite, three pages:
+- **Inspect.** Choose a product, drop a photo, get the verdict. Dragging the divider over the image compares the photo with the heatmap.
+- **History.** A filterable, paged table. Clicking a row opens the full record, with the report download and delete.
+- **Dashboard.** Totals, a per-day chart (passed vs defective), severity breakdown and defect rate per product.
+
+In production FastAPI serves the built files, so there is a single server. In development, Vite's dev server forwards `/api` calls to FastAPI. Chart colours were checked for colour-blind readability, and every colour also has a text label.
+
 ## Questions you might be asked
 
 **Why not train a classifier?** Defects are rare, and new defect types appear. Anomaly detection needs no defect examples and still catches defect types it has never seen.
@@ -70,5 +108,9 @@ That makes the reported precision, recall and F1 honest. The best-possible F1 is
 **Where does it struggle?** Defects that look like normal variation, such as subtle defects on screws or capsules, and very small defects below the patch resolution. Lighting or camera changes between training and use also make normal parts look unusual.
 
 **How would you make it faster?** Use a GPU, a smaller coreset ratio or an approximate nearest-neighbour index such as FAISS. You could also reduce the feature dimension.
+
+**Why rules for severity instead of a model?** There are no labels for "how serious" a defect is in MVTec, so there's nothing to learn from. Rules based on two understandable signals are honest about that, and easy to adjust.
+
+**Why SQLite and PostgreSQL?** SQLite needs no setup for development and demos. PostgreSQL handles several users writing at once in a real deployment. SQLAlchemy keeps one code path for both.
 
 **How do you know the tests mean anything?** The test suite builds a synthetic dataset (striped texture, with bright squares as defects) and checks that the model ranks defects above good images and that the heatmap lands on the square. It also checks the coreset, nearest-neighbour search, save/load, CLI and API. It runs in seconds in CI without downloading anything.
