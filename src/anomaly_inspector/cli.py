@@ -1,4 +1,4 @@
-"""Command-line interface: `inspector train | evaluate | simulate-feedback | recalibrate | predict | serve`."""
+"""Command-line interface: `inspector train | evaluate | simulate-feedback | meta-learn | recalibrate | predict | serve`."""
 
 from __future__ import annotations
 
@@ -77,6 +77,39 @@ def cmd_simulate_feedback(args) -> None:
         results[cat] = r
     if results:
         print(f"Results written to {write_feedback_results(results, args.out)}")
+
+
+def cmd_meta_learn(args) -> None:
+    from .metalearn import ScoreTask, load_tasks, meta_learn, save_tasks, write_meta_results
+
+    cache = Path(args.out) / "scores.json"
+    if args.scores:
+        tasks = load_tasks(args.scores)
+    else:
+        from .patchcore import PatchCore
+        from .pipeline import test_scores
+        if not args.data_root:
+            raise SystemExit("Give --data-root (to score the test images) or --scores")
+        tasks = []
+        for cat in _categories(args):
+            path = Path(args.models) / f"{cat}.pt"
+            if not path.exists():
+                print(f"[{cat}] skipped: no model at {path}")
+                continue
+            model = PatchCore.load(path, args.device)
+            scores, labels = test_scores(model, args.data_root, args.batch_size)
+            tasks.append(ScoreTask(cat, [float(v) for v in scores], [int(v) for v in labels],
+                                   float(model.threshold), [float(v) for v in model.normal_scores],
+                                   float(model.normal_score_std)))
+        print(f"Scores cached to {save_tasks(tasks, cache)}")
+    if len(tasks) < 3:
+        raise SystemExit("Meta-learning needs at least 3 categories")
+    results = []
+    for rc in args.review_cost or [0.1, 0.2, 0.5]:
+        print(f"Meta-learning with review cost {rc:g} ({args.candidates} candidate settings, "
+              f"{len(tasks)} categories, leave-one-category-out)...")
+        results.append(meta_learn(tasks, review_cost=rc, n_candidates=args.candidates, seed=args.seed))
+    print(f"Results written to {write_meta_results(results, args.out)}")
 
 
 def _average_runs(runs: list[dict]) -> dict:
@@ -186,6 +219,21 @@ def build_parser() -> argparse.ArgumentParser:
     f.add_argument("--repeats", type=int, default=5, help="Number of random stream orders")
     f.add_argument("--out", default="results")
     f.set_defaults(func=cmd_simulate_feedback)
+
+    m = sub.add_parser("meta-learn",
+                       help="Learn the feedback-loop settings across categories (leave-one-category-out)")
+    common(m, needs_data=False)
+    m.add_argument("--data-root", help="Folder containing MVTec categories (not needed with --scores)")
+    m.add_argument("--category", action="append", help="Category name (repeatable)")
+    m.add_argument("--all", action="store_true", help="All 15 MVTec AD categories")
+    m.add_argument("--batch-size", type=int, default=8)
+    m.add_argument("--scores", help="Cached scores.json from an earlier run (skips the models and images)")
+    m.add_argument("--review-cost", type=float, action="append",
+                   help="Cost of one review relative to a wrong automatic decision (repeatable; default 0.1, 0.2, 0.5)")
+    m.add_argument("--candidates", type=int, default=300, help="Random candidate settings to try")
+    m.add_argument("--seed", type=int, default=0)
+    m.add_argument("--out", default="results")
+    m.set_defaults(func=cmd_meta_learn)
 
     rc = sub.add_parser("recalibrate", help="Update a model from stored inspector reviews")
     rc.add_argument("--category", required=True)
