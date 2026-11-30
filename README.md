@@ -16,7 +16,7 @@ The detector is **PatchCore** ([Roth et al., CVPR 2022](https://arxiv.org/abs/21
 - **Web app.** React frontend with Inspect, History and Dashboard pages, a drag-to-compare photo/heatmap view, light and dark mode, and mobile layouts.
 - **CLI and REST API.** `inspector train | evaluate | predict | serve`, with OpenAPI docs at `/docs`.
 - **Evaluation.** Image AUROC, pixel AUROC, precision, recall and F1 per category.
-- **Engineering.** 46 pytest tests on synthetic data (no downloads), GitHub Actions CI, and a multi-stage Docker image.
+- **Engineering.** 50 pytest tests on synthetic data (no downloads), GitHub Actions CI, and a multi-stage Docker image.
 
 ## How the detector works
 
@@ -100,6 +100,20 @@ Full run on all 15 MVTec AD categories (Kaggle, GPU T4 ×2, WideResNet-50, 10% c
 | other 11 categories | 0 | unchanged | unchanged | unchanged |
 
 Where the fixed model struggles, learning from reviews cut its automatic error by roughly half **while sending fewer parts to review**, and the gain grows over the stream. In the other 11 categories too few parts were uncertain to reach 10 reviews, so the model correctly left its settings alone. Caveats: test sets are small (pill has 167 images), and the true labels stand in for an inspector, so a real inspector's mistakes would reduce the gain.
+
+**Meta-learning: learning how to learn from reviews.** The feedback loop above runs on hand-set settings: how wide the review band starts, how many reviews to collect before an update, and how much to narrow or widen the band. A new product line depends on those settings to become trustworthy quickly. `inspector meta-learn` treats each of the 15 categories as one task and **learns the settings from the other 14** (leave-one-category-out, 300 random candidate settings). It then runs the feedback loop with them on the held-out category, using stream orders not seen during selection. The cost is 1 for a wrong automatic decision plus a review cost for each part sent to a person:
+
+| Review cost (× a wrong decision) | No learning | Hand-set loop | **Meta-learned loop** | Oracle (tuned on the held-out category) | Meta-learned vs hand-set |
+|---|---|---|---|---|---|
+| 0.1 | 5.8 (5.7) | 4.2 (5.5) | **2.8 (3.2)** | 2.3 (2.5) | better on 9, worse on 5 |
+| 0.2 | 6.8 (6.7) | 5.1 (6.5) | **4.1 (4.8)** | 3.7 (4.0) | better on 7, worse on 6 |
+| 0.5 | 9.8 (9.9) | 7.7 (9.7) | 7.9 (9.7) | 6.4 (8.0) | better on 3, worse on 5 |
+
+*Mean cost per 100 images over the 15 held-out categories; cost in the first quarter of the stream in brackets.*
+
+- **When reviews are cheap, the learned settings work better on a product line they have never seen.** At a review cost of 0.1 they cut the cost by a third compared with the hand-set loop (4.2 → 2.8), and by 42% in the first quarter of the stream (5.5 → 3.2). That closes about 74% of the gap to an oracle that tunes on the held-out category itself. The learned rule starts with a wider review band (about 1.7–1.9 standard deviations instead of 1.0) and updates after every 5 reviews instead of 10: *ask more at first, then trust yourself sooner*.
+- **The gains are concentrated where learning matters.** On pill the cost dropped from 15.7 to 7.7 per 100 images, on carpet from 7.9 to 3.0 and on wood from 7.0 to 3.9. On easy categories (bottle, hazelnut, metal nut) the wider starting band costs a little, for example 0.0 → 0.2.
+- **This is not a universal win.** When a review costs half as much as an error (0.5), the meta-learned settings are no better than the hand-set ones (7.9 vs 7.7). Across categories the improvement is consistent in direction but not statistically significant with 15 tasks (Wilcoxon signed-rank p = 0.055 at cost 0.1 and p = 0.10 at 0.2). The scores are cached in `scores.json`, so `inspector meta-learn --scores results/scores.json` reruns this on a CPU in a few minutes.
 
 - **Image AUROC**: how well scores separate good from defective images, regardless of threshold.
 - **Pixel AUROC**: how well the heatmap matches the ground-truth defect masks, computed over all test pixels together.
