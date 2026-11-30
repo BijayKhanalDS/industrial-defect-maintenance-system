@@ -45,7 +45,7 @@ docker run -p 8000:8000 -v "$PWD/models:/models" anomaly-inspector
 
 <!-- Run `inspector evaluate --data-root data/mvtec --all` and paste results/results.md here. -->
 
-_Results will be added after running the full evaluation._
+_Results will be added after running the full evaluation._ No local GPU? [`notebooks/run_mvtec_benchmark.ipynb`](notebooks/run_mvtec_benchmark.ipynb) runs the full benchmark on a free Kaggle or Colab GPU.
 
 Metrics reported per category:
 
