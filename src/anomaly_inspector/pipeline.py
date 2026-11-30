@@ -144,6 +144,37 @@ def evaluate_category(model: PatchCore, data_root: str | Path, batch_size: int =
     )
 
 
+def test_scores(model: PatchCore, data_root: str | Path, batch_size: int = 8
+                ) -> tuple[np.ndarray, np.ndarray]:
+    """Image scores and labels for a category's test split."""
+    loader = _loader(test_samples(Path(data_root), model.category), model.config, batch_size)
+    scores, labels = [], []
+    for images, y, _ in loader:
+        scores.append(model.predict(images).scores.numpy())
+        labels.append(np.asarray(y))
+    return np.concatenate(scores), np.concatenate(labels)
+
+
+def write_feedback_results(results: dict[str, dict], out_dir: str | Path) -> Path:
+    """Static vs adaptive results of the feedback simulation, as JSON and Markdown."""
+    out = Path(out_dir)
+    out.mkdir(parents=True, exist_ok=True)
+    (out / "feedback.json").write_text(json.dumps(results, indent=2))
+    pct = lambda v: f"{100 * v:.1f}%"
+    rows = ["| Category | Updates | Sent to review (static → learning) "
+            "| Automatic error (static → learning) | Error in last quarter (static → learning) |",
+            "|---|---|---|---|---|"]
+    for cat, r in results.items():
+        o, last = r["overall"], r["windows"][-1]
+        rows.append(f"| {cat} | {r['updates']} | {pct(o['static']['review_rate'])} → "
+                    f"{pct(o['adaptive']['review_rate'])} | {pct(o['static']['auto_error_rate'])} → "
+                    f"{pct(o['adaptive']['auto_error_rate'])} | {pct(last['static']['auto_error_rate'])} → "
+                    f"{pct(last['adaptive']['auto_error_rate'])} |")
+    table = out / "feedback.md"
+    table.write_text("\n".join(rows) + "\n")
+    return table
+
+
 def write_results(results: list[EvaluationResult], out_dir: str | Path) -> Path:
     """Save results as JSON and a Markdown table you can paste into the README."""
     out = Path(out_dir)

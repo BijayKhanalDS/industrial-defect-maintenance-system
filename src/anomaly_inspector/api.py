@@ -6,17 +6,22 @@ Also serves the built React frontend (frontend/dist) when it is available.
 from __future__ import annotations
 
 import io
+import threading
 import time
 from dataclasses import dataclass
+from datetime import datetime
 from pathlib import Path
+from typing import Literal
 
 from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import FileResponse, HTMLResponse, Response
 from fastapi.staticfiles import StaticFiles
 from PIL import Image, UnidentifiedImageError
+from pydantic import BaseModel
 
 from .assessment import classify_severity, locate_defect, recommend
+from .feedback import FeedbackPolicy, append_history, read_history, recalibrate
 from .inspection import inspect_image, overlay
 from .patchcore import PatchCore
 from .report import build_report
@@ -32,6 +37,7 @@ class Settings:
     database_url: str | None = None          # default: SQLite file in data_dir
     static_dir: Path | None = None           # built frontend; None = API only
     device: str | None = None
+    feedback: FeedbackPolicy = FeedbackPolicy()
 
     @property
     def db_url(self) -> str:
@@ -51,12 +57,19 @@ class ModelRegistry:
             return []
         return sorted(p.stem for p in self.model_dir.glob("*.pt"))
 
+    def path(self, category: str) -> Path:
+        return self.model_dir / f"{category}.pt"
+
     def get(self, category: str) -> PatchCore:
         if category not in self._cache:
             if category not in self.available():
                 raise KeyError(category)
-            self._cache[category] = PatchCore.load(self.model_dir / f"{category}.pt", self.device)
+            self._cache[category] = PatchCore.load(self.path(category), self.device)
         return self._cache[category]
+
+
+class ReviewIn(BaseModel):
+    label: Literal["OK", "DEFECT"]
 
 
 def _run_inspection(model: PatchCore, category: str, image: Image.Image) -> dict:
@@ -81,6 +94,31 @@ def _run_inspection(model: PatchCore, category: str, image: Image.Image) -> dict
 def create_app(settings: Settings) -> FastAPI:
     registry = ModelRegistry(settings.models_dir, settings.device)
     store = InspectionStore(settings.db_url, settings.data_dir / "files")
+    policy = settings.feedback
+    update_lock = threading.Lock()
+
+    def _last_update(category: str) -> datetime | None:
+        hist = read_history(registry.path(category))
+        return datetime.fromisoformat(hist[-1]["time"]) if hist else None
+
+    def _feedback_status(category: str) -> dict:
+        total, _ = store.reviews(category)
+        since, _ = store.reviews(category, since=_last_update(category))
+        return {"reviews_total": len(total), "reviews_since_update": len(since),
+                "update_every": policy.every,
+                "next_update_in": max(0, policy.every - len(since),
+                                      policy.min_reviews - len(total))}
+
+    def _recalibrate(category: str) -> dict | None:
+        # All reviews so far are used; the model file and its history are updated together.
+        with update_lock:
+            model = registry.get(category)
+            scores, labels = store.reviews(category)
+            summary = recalibrate(model, scores, labels, policy)
+            if summary is not None:
+                model.save(registry.path(category))
+                append_history(registry.path(category), summary)
+            return summary
     app = FastAPI(title="Visual Anomaly Inspector", version="0.2.0")
     app.state.store = store
 
@@ -100,9 +138,12 @@ def create_app(settings: Settings) -> FastAPI:
         for name in registry.available():
             m = registry.get(name)
             low, high = m.review_band
+            hist = read_history(registry.path(name))
             out.append({"category": name, "threshold": m.threshold,
-                        "review_band": [low, high],
-                        "memory_bank_size": int(m.memory_bank.shape[0])})
+                        "review_band": [low, high], "band_k": m.band_k, "version": m.version,
+                        "last_update": hist[-1]["time"] if hist else None,
+                        "memory_bank_size": int(m.memory_bank.shape[0]),
+                        **_feedback_status(name)})
         return out
 
     @app.post("/api/inspections", status_code=201)
@@ -126,12 +167,39 @@ def create_app(settings: Settings) -> FastAPI:
                            filename=(file.filename or "upload")[:255], **out["fields"])
         return record.to_dict()
 
+    @app.get("/api/models/{category}/history")
+    def model_history(category: str) -> list[dict]:
+        if category not in registry.available():
+            raise HTTPException(404, f"No trained model for category '{category}'")
+        return read_history(registry.path(category))
+
+    @app.post("/api/models/{category}/recalibrate")
+    def force_recalibrate(category: str) -> dict:
+        if category not in registry.available():
+            raise HTTPException(404, f"No trained model for category '{category}'")
+        summary = _recalibrate(category)
+        if summary is None:
+            raise HTTPException(409, f"Need at least {policy.min_reviews} reviews to recalibrate")
+        return summary
+
+    @app.post("/api/inspections/{inspection_id}/review")
+    def review_inspection(inspection_id: int, body: ReviewIn) -> dict:
+        record = store.record_review(inspection_id, body.label)
+        if record is None:
+            raise HTTPException(404, f"Inspection {inspection_id} not found")
+        update = None
+        if record.category in registry.available():
+            status = _feedback_status(record.category)
+            if status["next_update_in"] == 0:
+                update = _recalibrate(record.category)
+        return {"inspection": record.to_dict(), "model_update": update}
+
     @app.get("/api/inspections")
     def list_inspections(limit: int = Query(25, ge=1, le=200), offset: int = Query(0, ge=0),
                          category: str | None = None, verdict: str | None = None,
-                         severity: str | None = None) -> dict:
+                         severity: str | None = None, needs_review: bool = False) -> dict:
         rows, total = store.list(limit=limit, offset=offset, category=category,
-                                 verdict=verdict, severity=severity)
+                                 verdict=verdict, severity=severity, needs_review=needs_review)
         return {"items": [r.to_dict() for r in rows], "total": total}
 
     @app.get("/api/inspections/{inspection_id}")

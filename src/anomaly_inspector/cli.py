@@ -1,4 +1,4 @@
-"""Command-line interface: `inspector train | evaluate | predict | serve`."""
+"""Command-line interface: `inspector train | evaluate | simulate-feedback | recalibrate | predict | serve`."""
 
 from __future__ import annotations
 
@@ -51,6 +51,67 @@ def cmd_evaluate(args) -> None:
         results.append(r)
     if results:
         print(f"Results written to {write_results(results, args.out)}")
+
+
+def cmd_simulate_feedback(args) -> None:
+    from .feedback import FeedbackPolicy, simulate_feedback
+    from .patchcore import PatchCore
+    from .pipeline import test_scores, write_feedback_results
+
+    policy = FeedbackPolicy(every=args.every, min_reviews=args.every)
+    results = {}
+    for cat in _categories(args):
+        path = Path(args.models) / f"{cat}.pt"
+        if not path.exists():
+            print(f"[{cat}] skipped: no model at {path}")
+            continue
+        model = PatchCore.load(path, args.device)
+        scores, labels = test_scores(model, args.data_root, args.batch_size)
+        # Average over several stream orders so one lucky order can't decide the result.
+        runs = [simulate_feedback(model, scores, labels, policy, seed=s) for s in range(args.repeats)]
+        r = _average_runs(runs)
+        o = r["overall"]
+        print(f"[{cat}] {r['updates']:.1f} updates | review {100 * o['static']['review_rate']:.1f}% -> "
+              f"{100 * o['adaptive']['review_rate']:.1f}% | automatic error "
+              f"{100 * o['static']['auto_error_rate']:.1f}% -> {100 * o['adaptive']['auto_error_rate']:.1f}%")
+        results[cat] = r
+    if results:
+        print(f"Results written to {write_feedback_results(results, args.out)}")
+
+
+def _average_runs(runs: list[dict]) -> dict:
+    """Mean of the numeric fields across simulation runs."""
+    def avg(items):
+        first = items[0]
+        if isinstance(first, dict):
+            return {k: avg([it[k] for it in items]) for k in first}
+        if isinstance(first, list):
+            return [avg([it[i] for it in items]) for i in range(len(first))]
+        if isinstance(first, (int, float)) and not isinstance(first, bool):
+            return sum(items) / len(items)
+        return first
+    out = avg(runs)
+    out["repeats"] = len(runs)
+    return out
+
+
+def cmd_recalibrate(args) -> None:
+    from .api import Settings
+    from .feedback import FeedbackPolicy, append_history, recalibrate
+    from .patchcore import PatchCore
+    from .storage import InspectionStore
+
+    settings = Settings(data_dir=Path(args.data_dir), database_url=args.database_url)
+    store = InspectionStore(settings.db_url, settings.data_dir / "files")
+    path = Path(args.models) / f"{args.category}.pt"
+    model = PatchCore.load(path, args.device)
+    scores, labels = store.reviews(args.category)
+    summary = recalibrate(model, scores, labels, FeedbackPolicy())
+    if summary is None:
+        sys.exit(f"Only {len(scores)} reviews for {args.category}; need {FeedbackPolicy().min_reviews}.")
+    model.save(path)
+    append_history(path, summary)
+    print(json.dumps(summary, indent=2))
 
 
 def cmd_predict(args) -> None:
@@ -117,6 +178,22 @@ def build_parser() -> argparse.ArgumentParser:
     common(e)
     e.add_argument("--out", default="results")
     e.set_defaults(func=cmd_evaluate)
+
+    f = sub.add_parser("simulate-feedback",
+                       help="Measure whether learning from reviews helps (static vs learning model)")
+    common(f)
+    f.add_argument("--every", type=int, default=10, help="Recalibrate after this many reviews")
+    f.add_argument("--repeats", type=int, default=5, help="Number of random stream orders")
+    f.add_argument("--out", default="results")
+    f.set_defaults(func=cmd_simulate_feedback)
+
+    rc = sub.add_parser("recalibrate", help="Update a model from stored inspector reviews")
+    rc.add_argument("--category", required=True)
+    rc.add_argument("--models", default=os.environ.get("INSPECTOR_MODELS_DIR", "models"))
+    rc.add_argument("--data-dir", default=os.environ.get("INSPECTOR_DATA_DIR", "data/app"))
+    rc.add_argument("--database-url", default=os.environ.get("DATABASE_URL"))
+    rc.add_argument("--device", default=None)
+    rc.set_defaults(func=cmd_recalibrate)
 
     pr = sub.add_parser("predict", help="Inspect one image")
     pr.add_argument("image")

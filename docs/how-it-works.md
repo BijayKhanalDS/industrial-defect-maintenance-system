@@ -62,6 +62,21 @@ This is **selective prediction**: the model trades *coverage* (the share of part
 
 Reviewed borderline parts are also the most useful new data. Each one is a hard case with a human label, which is exactly what you'd want for retuning the threshold later. The advice for an *Unsure* part says to keep it for that reason.
 
+## 4c. Closing the loop: learning from inspectors
+
+The review band is *monitoring*: the model notices it's unsure and asks a person. This step adds *control*: the person's answer changes the model. Together they form the monitor → defer → learn → adjust cycle that cognitive psychology calls metacognition, and that the related MSc thesis studies with predictive uncertainty as the signal.
+
+**What is learned.** Only the decision settings, never the backbone or memory bank, so updates are fast, auditable and easy to roll back:
+
+1. **Threshold.** After every 10 new reviews (and at least 10 in total), the threshold is moved to the value that makes the fewest mistakes on all reviews *plus* the held-out good images. Including the good images stops a run of reviews from making the model forget what normal parts look like. Ties go to the value closest to the current threshold, so it never jumps further than the evidence requires.
+2. **Self-trust (band width).** For each reviewed part, did the inspector agree with the side of the threshold the score fell on? If they disagree less than 10% of the time, the model is more reliable near the boundary than it assumed, so the band narrows by 20% and it asks less. If they disagree more than 30% of the time, the band widens by 25% and it asks more. The width is kept between 0.25 and 3 standard deviations.
+
+Each update gets a version number and is appended to `models/<category>.history.json` (time, reviews used, disagreement, old and new threshold and band). The dashboard shows each product's review count, update count and current settings.
+
+**Does it help? A test-then-train simulation.** `inspector simulate-feedback` streams a category's test images in random order. Each image is decided with the model's *current* settings first. Only after that, if it went to review, is its true label (standing in for the inspector) used for learning. So no image is ever judged by a model that has seen its label: this is called *prequential* evaluation. A fixed copy that never learns sees the same stream. The output compares review rate and automatic error rate over the whole stream and in each quarter of it (learning should help most later on), averaged over 5 random orders.
+
+**What it can and can't do.** It learns where the boundary really is and how far to trust itself near it. It can't learn new kinds of defects the features don't capture, because that would need retraining the memory bank. Inspectors only see Unsure parts, so the reviews come from near the boundary, not from the whole range. That's the right data for tuning a threshold, but not a random sample.
+
 ## 5. Evaluation metrics
 
 - **Image AUROC** measures ranking: the chance that a random defective image scores higher than a random good one. It doesn't depend on the threshold, which is why papers report it.
@@ -124,6 +139,8 @@ In production FastAPI serves the built files, so there is a single server. In de
 **How would you make it faster?** Use a GPU, a smaller coreset ratio or an approximate nearest-neighbour index such as FAISS. You could also reduce the feature dimension.
 
 **Why not just trust the threshold?** Close to the boundary the score is within noise, so a hard yes/no there is overconfident. The review band makes the model's uncertainty visible and routes exactly those cases to a person. The risk–coverage numbers show what that costs and what it buys.
+
+**Is this really metacognition?** In the monitoring-and-control sense, yes: the system estimates its own reliability near the boundary, defers when it's low, and adjusts both its decision and its self-trust from the outcome. It does not re-learn its features, so it adapts its decisions, not its representations. The thesis asks a related question at the learning level: whether uncertainty can trigger adaptation of the network itself.
 
 **Why rules for severity instead of a model?** There are no labels for "how serious" a defect is in MVTec, so there's nothing to learn from. Rules based on two understandable signals are honest about that, and easy to adjust.
 

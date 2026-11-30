@@ -92,7 +92,7 @@ export default function Inspect() {
 
       {result ? (
         <div className="result" aria-live="polite">
-          <InspectionDetail record={result} />
+          <InspectionDetail record={result} onReviewed={setResult} />
         </div>
       ) : (
         <p className="hint">Results are saved to History automatically.</p>

@@ -5,7 +5,7 @@ import InspectionDetail, { SeverityTag, VERDICT_LABEL } from "../components/Insp
 const PAGE = 20;
 
 export default function History() {
-  const [filters, setFilters] = useState({ category: "", verdict: "", severity: "" });
+  const [filters, setFilters] = useState({ category: "", verdict: "", severity: "", needs_review: "" });
   const [page, setPage] = useState(0);
   const [data, setData] = useState(null);
   const [models, setModels] = useState([]);
@@ -25,7 +25,15 @@ export default function History() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  const setFilter = (k) => (e) => { setPage(0); setFilters({ ...filters, [k]: e.target.value }); };
+  const setFilter = (k) => (e) => {
+    setPage(0);
+    setFilters({ ...filters, [k]: e.target.type === "checkbox" ? (e.target.checked ? "true" : "") : e.target.value });
+  };
+
+  function reviewed(updated) {
+    setOpen(updated);
+    setData((d) => d && { ...d, items: d.items.map((r) => (r.id === updated.id ? updated : r)) });
+  }
 
   async function remove(record) {
     if (!window.confirm(`Delete inspection #${record.id}? Its images are deleted too.`)) return;
@@ -61,6 +69,10 @@ export default function History() {
             <option value="medium">Medium</option><option value="low">Low</option><option value="none">None</option>
           </select>
         </label>
+        <label className="check">
+          <input type="checkbox" checked={filters.needs_review === "true"} onChange={setFilter("needs_review")} />
+          Only parts waiting for an inspector
+        </label>
       </div>
 
       {error && <p className="error" role="alert">{error}</p>}
@@ -75,7 +87,7 @@ export default function History() {
             <thead>
               <tr>
                 <th>#</th><th>Time</th><th>Product</th><th>File</th>
-                <th>Verdict</th><th>Severity</th><th className="num">Score</th><th className="num">Area</th>
+                <th>Verdict</th><th>Inspector</th><th>Severity</th><th className="num">Score</th><th className="num">Area</th>
               </tr>
             </thead>
             <tbody>
@@ -88,6 +100,9 @@ export default function History() {
                   <td className="file">{r.filename}</td>
                   <td><span className={`verdict-chip is-${r.verdict.toLowerCase()}`}>
                     {VERDICT_LABEL[r.verdict]}</span></td>
+                  <td>{r.review_label
+                    ? <span className={`verdict-chip is-${r.review_label.toLowerCase()}`}>{VERDICT_LABEL[r.review_label]}</span>
+                    : r.verdict === "UNSURE" ? <span className="needed">Needed</span> : <span className="muted">—</span>}</td>
                   <td><SeverityTag severity={r.severity} /></td>
                   <td className="num">{r.score.toFixed(2)}</td>
                   <td className="num">{r.defect_area_pct.toFixed(1)}%</td>
@@ -114,7 +129,7 @@ export default function History() {
               <h2>Inspection #{open.id}</h2>
               <button className="btn btn-quiet" onClick={() => setOpen(null)} autoFocus>Close</button>
             </div>
-            <InspectionDetail record={open} onDelete={remove} />
+            <InspectionDetail record={open} onDelete={remove} onReviewed={reviewed} />
           </aside>
         </div>
       )}

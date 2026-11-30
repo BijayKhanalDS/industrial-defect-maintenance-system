@@ -85,6 +85,14 @@ class PatchCore:
         self.threshold: float | None = None
         # Spread of scores on held-out good images; sets the review band width.
         self.normal_score_std: float = 0.0
+        # Scores of the held-out good images, kept so recalibration can still
+        # see what "normal" looks like.
+        self.normal_scores: list[float] = []
+        # Band half-width in units of normal_score_std. Starts from the config
+        # and is adjusted from inspectors' reviews (see feedback.py).
+        self.band_k: float = self.config.review_band_std
+        # Decision settings version: 0 = from training, +1 per recalibration.
+        self.version: int = 0
         self.category: str | None = None
 
     # ------------------------------------------------------------------ fit
@@ -108,12 +116,13 @@ class PatchCore:
         std = scores.std(unbiased=True) if scores.numel() > 1 else torch.tensor(0.0)
         self.threshold = float(scores.mean() + self.config.threshold_std_factor * std)
         self.normal_score_std = float(std)
+        self.normal_scores = [float(v) for v in scores]
         return self.threshold
 
     @property
     def review_band(self) -> tuple[float, float]:
         """(low, high): scores in [low, high) are too close to call."""
-        half = self.config.review_band_std * self.normal_score_std
+        half = self.band_k * self.normal_score_std
         return self.threshold - half, self.threshold + half
 
     def decide(self, score: float) -> str:
@@ -148,14 +157,21 @@ class PatchCore:
             raise RuntimeError("Nothing to save: model is not fitted.")
         path = Path(path)
         path.parent.mkdir(parents=True, exist_ok=True)
+        # Write to a temporary file first so a crash never leaves a half-written model.
+        tmp = path.with_suffix(path.suffix + ".tmp")
         torch.save({
             "format_version": MODEL_FORMAT_VERSION,
             "config": self.config.to_dict(),
             "category": self.category,
-            "threshold": self.threshold,
-            "normal_score_std": self.normal_score_std,
+            # Plain Python numbers only: the safe loader (weights_only) rejects NumPy types.
+            "threshold": float(self.threshold) if self.threshold is not None else None,
+            "normal_score_std": float(self.normal_score_std),
+            "normal_scores": [float(v) for v in self.normal_scores],
+            "band_k": float(self.band_k),
+            "version": int(self.version),
             "memory_bank": self.memory_bank.cpu(),
-        }, path)
+        }, tmp)
+        tmp.replace(path)
 
     @classmethod
     def load(cls, path: str | Path, device: str | None = None) -> "PatchCore":
@@ -166,5 +182,8 @@ class PatchCore:
         model.memory_bank = state["memory_bank"].to(model.device)
         model.threshold = state["threshold"]
         model.normal_score_std = state.get("normal_score_std", 0.0)
+        model.normal_scores = list(state.get("normal_scores", []))
+        model.band_k = state.get("band_k", model.config.review_band_std)
+        model.version = state.get("version", 0)
         model.category = state["category"]
         return model

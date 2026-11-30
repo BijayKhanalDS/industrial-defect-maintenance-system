@@ -183,6 +183,17 @@ select {
 .verdict-chip { font-weight: 600; color: var(--pass); }
 .verdict-chip.is-defect { color: var(--sev-high); }
 .verdict-chip.is-unsure { color: var(--unsure-ink); }
+.verdict-chip.is-ok { color: var(--pass); }
+.needed { font-weight: 600; color: var(--unsure-ink); }
+.check { display: flex; align-items: center; gap: 8px; font-size: 14px; align-self: end; padding-bottom: 9px; }
+.check input { width: 16px; height: 16px; accent-color: var(--ink); }
+
+.review { border: 1px solid var(--rule); border-radius: 6px; padding: 14px 16px; background: var(--panel); }
+.review-needed { border-color: var(--signal); border-width: 2px; }
+.review h3 { font-size: 18px; margin-bottom: 4px; }
+.review p { margin: 0 0 10px; font-size: 14px; }
+.review .update { margin: 10px 0 0; padding: 8px 10px; border-radius: 4px;
+  background: color-mix(in srgb, var(--chart-ok) 12%, transparent); }
 .pager { display: flex; gap: 14px; align-items: center; justify-content: flex-end; margin-top: 14px; color: var(--muted); }
 
 .drawer-backdrop { position: fixed; inset: 0; background: rgb(10 14 12 / .45); display: flex; justify-content: flex-end; z-index: 10; }
@@ -207,6 +218,8 @@ select {
 .panel-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); gap: 20px; }
 .scroll-x { overflow-x: auto; }
 .panel-row .panel { margin-bottom: 0; }
+.panel-learning { margin-top: 20px; }
+.panel-learning > p { margin: -6px 0 12px; font-size: 14px; max-width: 75ch; }
 
 .chart { position: relative; }
 .chart svg { display: block; }

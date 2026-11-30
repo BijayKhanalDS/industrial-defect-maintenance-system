@@ -107,9 +107,11 @@ function SeverityBreakdown({ bySeverity }) {
 export default function Dashboard() {
   const [days, setDays] = useState(14);
   const [stats, setStats] = useState(null);
+  const [models, setModels] = useState([]);
   const [error, setError] = useState("");
 
   useEffect(() => { api.stats(days).then(setStats).catch((e) => setError(e.message)); }, [days]);
+  useEffect(() => { api.models().then(setModels).catch(() => {}); }, []);
 
   if (error) return <p className="error" role="alert">{error}</p>;
   if (!stats) return <p className="muted">Loading…</p>;
@@ -141,7 +143,9 @@ export default function Dashboard() {
         <div className="tile"><span>Defective</span><strong>{stats.defects}</strong>
           <small className="tile-note">{(stats.defect_rate * 100).toFixed(1)}% of parts</small></div>
         <div className="tile"><span>Sent to review</span><strong>{stats.unsure}</strong>
-          <small className="tile-note">{(stats.review_rate * 100).toFixed(1)}% too close to call</small></div>
+          <small className="tile-note">
+            {stats.awaiting_review ? <Link to="/history">{stats.awaiting_review} waiting for an inspector</Link>
+              : `${(stats.review_rate * 100).toFixed(1)}% too close to call`}</small></div>
         <div className="tile"><span>Average inference</span>
           <strong>{stats.avg_latency_ms ? Math.round(stats.avg_latency_ms) : "—"}<small> ms</small></strong></div>
       </div>
@@ -177,6 +181,33 @@ export default function Dashboard() {
           </table></div>
         </section>
       </div>
+
+      <section className="panel panel-learning">
+        <h2>Learning from inspector reviews</h2>
+        <p className="muted">
+          Every {models[0]?.update_every ?? 10} reviews, each product's model retunes its
+          threshold to match inspectors, and narrows its review band when they agree with it or widens it when they don't.
+        </p>
+        <div className="scroll-x"><table className="table table-compact">
+          <thead><tr>
+            <th>Product</th><th className="num">Reviews</th><th className="num">Updates</th>
+            <th className="num">Threshold</th><th className="num">Review band (±)</th><th>Next update</th>
+          </tr></thead>
+          <tbody>
+            {models.map((m) => (
+              <tr key={m.category}>
+                <td>{prettyCategory(m.category)}</td>
+                <td className="num">{m.reviews_total}</td>
+                <td className="num">{m.version}</td>
+                <td className="num">{m.threshold.toFixed(3)}</td>
+                <td className="num">{((m.review_band[1] - m.review_band[0]) / 2).toFixed(3)}</td>
+                <td className="muted">{m.next_update_in === 0 ? "on the next review"
+                  : `after ${m.next_update_in} more review${m.next_update_in === 1 ? "" : "s"}`}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table></div>
+      </section>
     </>
   );
 }

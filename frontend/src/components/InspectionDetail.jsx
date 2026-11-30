@@ -83,12 +83,62 @@ export function Advice({ advice }) {
   );
 }
 
-export default function InspectionDetail({ record, onDelete }) {
+/** The inspector's decision. Reviews of "Unsure" parts teach the model (see feedback.py). */
+export function ReviewPanel({ record, onReviewed }) {
+  const [busy, setBusy] = useState(false);
+  const [update, setUpdate] = useState(null);
+  const [error, setError] = useState("");
+
+  async function send(label) {
+    setBusy(true); setError("");
+    try {
+      const res = await api.review(record.id, label);
+      setUpdate(res.model_update);
+      onReviewed?.(res.inspection);
+    } catch (e) { setError(e.message); }
+    finally { setBusy(false); }
+  }
+
+  const unsure = record.verdict === "UNSURE";
+  const done = record.review_label;
+  return (
+    <section className={`review ${unsure && !done ? "review-needed" : ""}`}>
+      <h3>{done ? "Inspector's decision" : unsure ? "Your decision is needed" : "Inspector check"}</h3>
+      {done ? (
+        <p>Marked <strong>{VERDICT_LABEL[done]}</strong> on {formatTime(record.reviewed_at)}.</p>
+      ) : (
+        <p className="muted">
+          {unsure
+            ? "The model couldn't decide this part. Your answer is saved and used to retune it."
+            : "Disagree with the model? Record the correct answer."}
+        </p>
+      )}
+      <div className="actions">
+        <button className="btn btn-quiet" disabled={busy || done === "OK"} onClick={() => send("OK")}>
+          {done ? "Change to pass" : "Mark as pass"}
+        </button>
+        <button className="btn btn-quiet" disabled={busy || done === "DEFECT"} onClick={() => send("DEFECT")}>
+          {done ? "Change to defect" : "Mark as defect"}
+        </button>
+      </div>
+      {update && (
+        <p className="update" role="status">
+          The model learned from the latest reviews (update {update.version}): threshold{" "}
+          {update.threshold.old.toFixed(3)} → {update.threshold.new.toFixed(3)}, review band {update.band}.
+        </p>
+      )}
+      {error && <p className="error" role="alert">{error}</p>}
+    </section>
+  );
+}
+
+export default function InspectionDetail({ record, onDelete, onReviewed }) {
   return (
     <div className="detail">
       <CompareView id={record.id} />
       <div className="detail-side">
         <Verdict record={record} />
+        <ReviewPanel record={record} onReviewed={onReviewed} />
         <Figures record={record} />
         <Advice advice={record.advice} />
         <div className="actions">

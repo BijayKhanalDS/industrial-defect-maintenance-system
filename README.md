@@ -8,6 +8,7 @@ The detector is **PatchCore** ([Roth et al., CVPR 2022](https://arxiv.org/abs/21
 
 - **Defect detection and localisation.** Each image gets an anomaly score, a pass/defect verdict and a heatmap. One model is trained per product category.
 - **Knows when it isn't sure.** Scores too close to the threshold are marked *Unsure* and sent to a person instead of being decided automatically. Evaluation reports how much this lowers the automatic error rate, and at what review cost.
+- **Learns from inspectors.** Inspectors record Pass or Defect for Unsure parts. Every 10 reviews, the model retunes its threshold to match them and adjusts its own review band: narrower when inspectors agree with the side of the threshold the model was leaning towards, wider when they don't. Every update is versioned and logged. A test-then-train simulation measures whether this beats a model that never learns.
 - **Severity and maintenance advice.** Results are graded *none / low / medium / high*. The actions are PASS, REVIEW, HOLD or REJECT, each with concrete steps that depend on where the defect is and whether the product is a texture or an object.
 - **Inspection history.** Every inspection is stored with its images, and you can filter, page through, open and delete records. SQLite by default, PostgreSQL in Docker Compose.
 - **Dashboard.** Shows totals, defect rate, inspections per day, defects by severity and defect rate per product.
@@ -15,7 +16,7 @@ The detector is **PatchCore** ([Roth et al., CVPR 2022](https://arxiv.org/abs/21
 - **Web app.** React frontend with Inspect, History and Dashboard pages, a drag-to-compare photo/heatmap view, light and dark mode, and mobile layouts.
 - **CLI and REST API.** `inspector train | evaluate | predict | serve`, with OpenAPI docs at `/docs`.
 - **Evaluation.** Image AUROC, pixel AUROC, precision, recall and F1 per category.
-- **Engineering.** 30 pytest tests on synthetic data (no downloads), GitHub Actions CI, and a multi-stage Docker image.
+- **Engineering.** 46 pytest tests on synthetic data (no downloads), GitHub Actions CI, and a multi-stage Docker image.
 
 ## How the detector works
 
@@ -24,6 +25,7 @@ The detector is **PatchCore** ([Roth et al., CVPR 2022](https://arxiv.org/abs/21
 3. **Scoring.** Each patch of a new image is compared with its nearest neighbour in the memory bank. These distances form the heatmap, and the largest one is the image score.
 4. **Threshold.** 10% of the good training images are held out and never enter the memory bank. The threshold is *mean + 3 × std* of their scores, so no test labels are used to set it.
 5. **Review band.** Scores within one standard deviation of the threshold (the same held-out spread) are *Unsure*: within normal variation of the boundary, so the model shouldn't decide alone.
+6. **Feedback loop.** Inspectors' decisions on Unsure parts update the threshold and the band width (`feedback.py`). That forms a loop: the model monitors its uncertainty, defers, learns from the answer and adjusts how much it trusts itself.
 
 The full walkthrough, with the reasons behind each choice, is in [docs/how-it-works.md](docs/how-it-works.md).
 
@@ -39,7 +41,10 @@ inspector train --data-root data/mvtec --category bottle
 # 3. Evaluate on the test split -> results/results.md
 inspector evaluate --data-root data/mvtec --category bottle
 
-# 4. Build the frontend once, then start the app at http://127.0.0.1:8000
+# 4. Does learning from inspector reviews help? (test-then-train simulation) -> results/feedback.md
+inspector simulate-feedback --data-root data/mvtec --category bottle
+
+# 5. Build the frontend once, then start the app at http://127.0.0.1:8000
 cd frontend && npm install && npm run build && cd ..
 inspector serve
 ```
@@ -61,7 +66,8 @@ POSTGRES_PASSWORD=choose-one docker compose up --build
 
 ## Results
 
-<!-- Run `inspector evaluate --data-root data/mvtec --all` and paste results/results.md here. -->
+<!-- Run `inspector evaluate --data-root data/mvtec --all` and paste results/results.md here.
+     Then `inspector simulate-feedback --data-root data/mvtec --all` and paste results/feedback.md. -->
 
 _Results will be added after running the full evaluation._ No local GPU? [`notebooks/run_mvtec_benchmark.ipynb`](notebooks/run_mvtec_benchmark.ipynb) runs the full benchmark on a free Kaggle or Colab GPU.
 
@@ -82,6 +88,9 @@ _Results will be added after running the full evaluation._ No local GPU? [`noteb
 | GET | `/api/inspections/{id}/image` · `/overlay` | Stored photo and heatmap |
 | GET | `/api/inspections/{id}/report` | PDF report |
 | DELETE | `/api/inspections/{id}` | Delete an inspection and its images |
+| POST | `/api/inspections/{id}/review` | `{"label": "OK" \| "DEFECT"}`: record the inspector's decision; may trigger a model update |
+| GET | `/api/models/{category}/history` | Log of the model's updates from reviews |
+| POST | `/api/models/{category}/recalibrate` | Update the model from all reviews now |
 | GET | `/api/stats?days=14` | Dashboard figures |
 
 ## Project layout
@@ -95,6 +104,7 @@ src/anomaly_inspector/
   pipeline.py     training and evaluation per category
   inspection.py   single-image inspection and heatmap overlay
   assessment.py   severity levels, defect location, maintenance advice
+  feedback.py     learning from reviews: recalibration and the test-then-train simulation
   storage.py      inspection history (SQLAlchemy) and stored images
   report.py       PDF report
   api.py          FastAPI app

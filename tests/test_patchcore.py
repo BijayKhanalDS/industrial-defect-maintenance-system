@@ -80,8 +80,7 @@ def test_review_band_decisions(trained_model):
 def test_review_band_can_be_disabled(trained_model):
     import copy
     model = copy.copy(trained_model)
-    model.config = copy.copy(trained_model.config)
-    model.config.review_band_std = 0.0
+    model.band_k = 0.0
     assert model.decide(model.threshold - 1e-6) == "OK"
     assert model.decide(model.threshold) == "DEFECT"
 

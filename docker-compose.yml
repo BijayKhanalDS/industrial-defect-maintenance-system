@@ -24,7 +24,7 @@ services:
     ports:
       - "8000:8000"
     volumes:
-      - ./models:/models:ro
+      - ./models:/models   # writable: models are recalibrated from inspector reviews
       - appdata:/data
 
 volumes:

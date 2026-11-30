@@ -13,7 +13,7 @@ from pathlib import Path
 
 from PIL import Image
 from sqlalchemy import (DateTime, Float, Integer, String, Text, create_engine, func,
-                        select)
+                        inspect, select, text)
 from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, sessionmaker
 
 
@@ -40,6 +40,9 @@ class Inspection(Base):
     image_file: Mapped[str] = mapped_column(String(128))
     overlay_file: Mapped[str] = mapped_column(String(128))
     latency_ms: Mapped[float] = mapped_column(Float)
+    # Inspector's decision after review: OK / DEFECT, or None if not reviewed.
+    review_label: Mapped[str | None] = mapped_column(String(16), nullable=True, index=True)
+    reviewed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
     @property
     def advice(self) -> dict:
@@ -55,7 +58,20 @@ class Inspection(Base):
             "verdict": self.verdict, "severity": self.severity,
             "defect_area_pct": self.defect_area_pct, "location": self.location,
             "action": self.action, "advice": self.advice, "latency_ms": self.latency_ms,
+            "review_label": self.review_label,
+            "reviewed_at": _iso(self.reviewed_at),
         }
+
+
+def _iso(dt: datetime | None) -> str | None:
+    if dt is None:
+        return None
+    return (dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)).isoformat()
+
+
+# Columns added after the first release, created on startup if an older
+# database lacks them (create_all only creates missing tables, not columns).
+_ADDED_COLUMNS = {"review_label": "VARCHAR(16)", "reviewed_at": "TIMESTAMP WITH TIME ZONE"}
 
 
 class InspectionStore:
@@ -66,7 +82,17 @@ class InspectionStore:
             Path(database_url.removeprefix("sqlite:///")).parent.mkdir(parents=True, exist_ok=True)
         self.engine = create_engine(database_url)
         Base.metadata.create_all(self.engine)
+        self._add_missing_columns()
         self._session = sessionmaker(self.engine, expire_on_commit=False)
+
+    def _add_missing_columns(self) -> None:
+        existing = {c["name"] for c in inspect(self.engine).get_columns("inspections")}
+        with self.engine.begin() as conn:
+            for name, sql_type in _ADDED_COLUMNS.items():
+                if name not in existing:
+                    if self.engine.dialect.name == "sqlite":
+                        sql_type = sql_type.replace(" WITH TIME ZONE", "")
+                    conn.execute(text(f"ALTER TABLE inspections ADD COLUMN {name} {sql_type}"))
 
     # ---------------------------------------------------------------- write
     def add(self, *, image: Image.Image, overlay: Image.Image, **fields) -> Inspection:
@@ -81,6 +107,27 @@ class InspectionStore:
             s.add(record)
             s.commit()
         return record
+
+    def record_review(self, inspection_id: int, label: str) -> Inspection | None:
+        """Store an inspector's decision (OK or DEFECT) for an inspection."""
+        with self._session() as s:
+            record = s.get(Inspection, inspection_id)
+            if record is None:
+                return None
+            record.review_label = label
+            record.reviewed_at = datetime.now(timezone.utc)
+            s.commit()
+            return record
+
+    def reviews(self, category: str, since: datetime | None = None) -> tuple[list[float], list[int]]:
+        """Scores and inspector labels (1 = defect) of reviewed inspections."""
+        query = select(Inspection.score, Inspection.review_label).where(
+            Inspection.category == category, Inspection.review_label.is_not(None))
+        if since is not None:
+            query = query.where(Inspection.reviewed_at > since)
+        with self._session() as s:
+            rows = s.execute(query.order_by(Inspection.reviewed_at)).all()
+        return [r[0] for r in rows], [int(r[1] == "DEFECT") for r in rows]
 
     def delete(self, inspection_id: int) -> bool:
         with self._session() as s:
@@ -102,9 +149,11 @@ class InspectionStore:
         return self.files_dir / name
 
     def list(self, *, limit: int = 50, offset: int = 0, category: str | None = None,
-             verdict: str | None = None, severity: str | None = None
-             ) -> tuple[list[Inspection], int]:
+             verdict: str | None = None, severity: str | None = None,
+             needs_review: bool = False) -> tuple[list[Inspection], int]:
         query = select(Inspection)
+        if needs_review:
+            query = query.where(Inspection.verdict == "UNSURE", Inspection.review_label.is_(None))
         if category:
             query = query.where(Inspection.category == category)
         if verdict:
@@ -124,6 +173,10 @@ class InspectionStore:
             unsure = s.scalar(select(func.count(Inspection.id))
                               .where(Inspection.verdict == "UNSURE")) or 0
             avg_latency = s.scalar(select(func.avg(Inspection.latency_ms)))
+            reviewed = s.scalar(select(func.count(Inspection.id))
+                                .where(Inspection.review_label.is_not(None))) or 0
+            awaiting = s.scalar(select(func.count(Inspection.id)).where(
+                Inspection.verdict == "UNSURE", Inspection.review_label.is_(None))) or 0
             # Severity breakdown of parts judged defective (not those sent to review).
             by_severity = dict(s.execute(
                 select(Inspection.severity, func.count())
@@ -155,6 +208,8 @@ class InspectionStore:
             "defects": defects,
             "defect_rate": (defects / total) if total else 0.0,
             "unsure": unsure,
+            "reviewed": reviewed,
+            "awaiting_review": awaiting,
             "review_rate": (unsure / total) if total else 0.0,
             "avg_latency_ms": float(avg_latency) if avg_latency is not None else None,
             "by_severity": {k: by_severity.get(k, 0) for k in ("none", "low", "medium", "high")},

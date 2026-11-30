@@ -17,6 +17,10 @@ export const api = {
   },
   get: (id) => request(`/api/inspections/${id}`),
   remove: (id) => request(`/api/inspections/${id}`, { method: "DELETE" }),
+  review: (id, label) => request(`/api/inspections/${id}/review`, {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ label }),
+  }),
   inspect: (category, file) => {
     const body = new FormData();
     body.append("category", category);
