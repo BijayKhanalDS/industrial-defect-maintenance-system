@@ -1,0 +1,74 @@
+# How it works
+
+This walks through the system in the order data flows through it, with the reason behind each design choice. The last section lists questions people tend to ask about a project like this.
+
+## The problem
+
+On a production line, defects are rare and varied. You might have thousands of photos of good parts and only a handful of scratches, cracks or stains, and next month's defect may look like none of them. A normal classifier needs many labelled examples of every defect type, so it fits this problem badly.
+
+**Anomaly detection** turns the problem around: learn what *normal* looks like, and flag anything that doesn't match. Training needs only good images.
+
+## 1. Patch features (`features.py`)
+
+A CNN pretrained on ImageNet already knows useful visual building blocks such as edges, textures and shapes. We never train it. We just read its intermediate activations.
+
+- **Why `layer2` and `layer3`?** Early layers are too low-level (pixels, edges). The last layers are too abstract and too coarse spatially (a 7×7 grid can't localise a small scratch). The middle layers balance detail and meaning.
+- **Why average over a 3×3 neighbourhood?** Each patch descriptor then includes a little context around it, which makes matching more robust to small shifts.
+- **Why upsample `layer3` to `layer2`'s size and concatenate?** This gives one descriptor per position that combines both levels. For a 224×224 input, the result is a 28×28 grid of 1,536-dimensional vectors, so 784 patches per image.
+
+## 2. The memory bank and coreset sampling (`patchcore.py`)
+
+Storing every patch from every training image is wasteful. 200 images × 784 patches is about 157,000 vectors, and most are near-duplicates (background, repeated texture).
+
+**Greedy coreset sampling** keeps a small subset that still *covers* everything seen:
+
+1. Start from a random patch.
+2. Repeatedly add the patch that is **farthest** from everything already chosen.
+3. Stop at 10% of the total.
+
+Each new pick fills the biggest remaining gap, so rare-but-normal patches (an unusual edge that appears in a few good images) survive. Random sampling would often drop them, and they'd then cause false alarms.
+
+To make this fast, distances are computed after a **random projection** to 128 dimensions. Random projections roughly preserve distances (the Johnson–Lindenstrauss lemma), and the full 1,536-dimensional vectors are still what get stored.
+
+## 3. Scoring a new image
+
+For each of the 784 patches, find the distance to its **nearest neighbour** in the memory bank (`torch.cdist`, in chunks to limit memory).
+
+- A patch that looks like something seen in good images gets a small distance.
+- A scratch, stain or missing piece gets a large one.
+
+The 28×28 grid of distances is upsampled to image size and smoothed with a Gaussian (σ = 4, as in the paper) to make the **anomaly map**. The **image score** is the largest patch distance: one bad patch is enough to make the part defective.
+
+## 4. Choosing the threshold (`pipeline.py`)
+
+The score is just a distance. To say "OK" or "DEFECT" you need a cut-off, and how you choose it matters:
+
+- Choosing it from the **test labels** makes results look better than they would be in practice. That's information you wouldn't have on a real line.
+- Here, 10% of the good training images are **held out** from the memory bank. They are scored like new images, and the threshold is set at **mean + 3 standard deviations** of their scores.
+
+That makes the reported precision, recall and F1 honest. The best-possible F1 is also saved, but it's clearly marked as a reference only.
+
+## 5. Evaluation metrics
+
+- **Image AUROC** measures ranking: the chance that a random defective image scores higher than a random good one. It doesn't depend on the threshold, which is why papers report it.
+- **Pixel AUROC** does the same for individual pixels against the ground-truth masks. All test pixels are pooled into one calculation.
+- **Precision / recall / F1** measure the actual decisions at the chosen threshold, which is what matters in deployment.
+
+## 6. Serving (`api.py`, `inspection.py`)
+
+- Models are saved as one file per category (`<category>.pt`). Each file holds the memory bank, the threshold and the full config, so a model always reloads with the settings it was trained with.
+- The API loads a model the first time it is requested and caches it.
+- Inference runs in a thread pool so a slow image doesn't block other requests.
+- The heatmap colours are scaled **relative to the threshold** rather than to each image's own min/max. Otherwise a perfectly good part would still show bright red somewhere, because stretching any image's values to fill the colour range makes its highest point look alarming.
+
+## Questions you might be asked
+
+**Why not train a classifier?** Defects are rare, and new defect types appear. Anomaly detection needs no defect examples and still catches defect types it has never seen.
+
+**What happens with a new product?** Collect a few hundred good images and run `inspector train`. Nothing else changes. There's no gradient training, so this takes minutes.
+
+**Where does it struggle?** Defects that look like normal variation, such as subtle defects on screws or capsules, and very small defects below the patch resolution. Lighting or camera changes between training and use also make normal parts look unusual.
+
+**How would you make it faster?** Use a GPU, a smaller coreset ratio or an approximate nearest-neighbour index such as FAISS. You could also reduce the feature dimension.
+
+**How do you know the tests mean anything?** The test suite builds a synthetic dataset (striped texture, with bright squares as defects) and checks that the model ranks defects above good images and that the heatmap lands on the square. It also checks the coreset, nearest-neighbour search, save/load, CLI and API. It runs in seconds in CI without downloading anything.

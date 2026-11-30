@@ -1,0 +1,36 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "anomaly-inspector"
+version = "0.1.0"
+description = "Unsupervised visual defect detection (PatchCore) with a CLI, REST API and web UI"
+readme = "README.md"
+license = { file = "LICENSE" }
+requires-python = ">=3.10"
+dependencies = [
+    "torch>=2.1",
+    "torchvision>=0.16",
+    "numpy",
+    "pillow",
+    "scikit-learn",
+    "fastapi>=0.110",
+    "uvicorn",
+    "python-multipart",
+]
+
+[project.optional-dependencies]
+dev = ["pytest", "httpx"]
+
+[project.scripts]
+inspector = "anomaly_inspector.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.setuptools.package-data]
+anomaly_inspector = ["web/*.html"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
